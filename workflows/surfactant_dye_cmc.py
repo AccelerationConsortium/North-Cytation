@@ -730,7 +730,7 @@ def reusable_substocks(c, inventory, record, now):
         age_h = (now - datetime.fromisoformat(r.made_at)).total_seconds() / 3600
         if age_h > _fixed(c, "SUBSTOCK_MAX_AGE_HOURS"):
             problems.append(f"{vial} was made {age_h:.0f} h ago (limit SUBSTOCK_MAX_AGE_HOURS = "
-                            f"{_fixed(c, "SUBSTOCK_MAX_AGE_HOURS"):g} h)")
+                            f"{_fixed(c, 'SUBSTOCK_MAX_AGE_HOURS'):g} h)")
             continue
         sources.append(dict(name=vial, component=r.component, conc=r.conc * stock_conc / r.stock_conc,
                             kind="substock", volume_ml=float(r.volume_ml), parent=r.parent,
