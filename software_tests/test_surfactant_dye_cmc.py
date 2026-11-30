@@ -361,7 +361,7 @@ class SurfactantDyeCmcPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SURFACTANT_REFILL_VIAL"):
             build_plan(config(SURFACTANT_REFILL_VIAL=["a", "a"]))
         with self.assertRaisesRegex(ValueError, "SOLVENT_REFILL_VIAL"):
-            build_plan(config(SOLVENT_REFILL_VIAL=["a", "b"]))
+            build_plan(config(SOLVENT_REFILL_VIAL=["a", "a"]))  # a list is fine (used in order); repeats are not
 
     def test_fill_chunks_fit_one_vial_fill(self):
         volumes = pd.Series([0.19] * 60)
