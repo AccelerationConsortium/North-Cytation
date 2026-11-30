@@ -14,19 +14,17 @@ from workflows.surfactant_dye_cmc import build_plan, cmc_levels, read_protocols,
 
 BASE = {key: getattr(workflow, key) for key in workflow._CONFIG_KEYS}
 
-DYES = [dict(dye="coumarin-6", stock_vial="coumarin6_stock", stock_uM=918.0,
-             spectrum_protocols=[r"C:\Protocols\C_spec.prt"]),
-        dict(dye="pyrene", stock_vial="pyrene_stock", stock_uM=3990.0,
-             spectrum_protocols=[r"C:\Protocols\P_spec.prt"]),
-        dict(dye="nile-red", stock_vial="nilered_stock", stock_uM=2180.0,
-             spectrum_protocols=[r"C:\Protocols\N_spec.prt"])]
+DYES = [dict(dye="coumarin-6", stock_vial="coumarin6_stock", stock_uM=918.0),
+        dict(dye="pyrene", stock_vial="pyrene_stock", stock_uM=3990.0),
+        dict(dye="nile-red", stock_vial="nilered_stock", stock_uM=2180.0)]
 BLOCKS = [dict(name="cmc", batch=1, matrix="water", replicates=2,
                surfactant_around_cmc={"levels": 14}, dye_uM=[0.5]),
           dict(name="blank", batch=1, matrix="water", replicates=1, surfactant_x_cmc=[0.0, 3.0], dye_uM=[0.0])]
 
 
 def config(**changes):
-    c = dict(BASE, DYES=DYES, BLOCKS=BLOCKS, BATCH_SCHEDULES_MIN=[[0, 60]],
+    c = dict(BASE, DYES=DYES, BLOCKS=BLOCKS, READS=["intensity", "fluorescence_spectrum"],
+             BATCH_SCHEDULES_MIN=[[0, 60]],
              DISPENSE_PAUSES=[{"batch": 1, "after": "dye", "minutes": 60}])
     c.update(changes)
     return c
@@ -89,8 +87,44 @@ class MultiDyePlanTests(unittest.TestCase):
     def test_reads_are_per_dye(self):
         reads = read_protocols(config())
         self.assertEqual(set(reads), {"coumarin-6", "pyrene", "nile-red"})
-        self.assertEqual([path for _, path, _ in reads["pyrene"]],
-                         [r"C:\Protocols\CMC_Fluorescence_96.prt", r"C:\Protocols\P_spec.prt"])
+        self.assertEqual([r[1] for r in reads["pyrene"]],
+                         [r"C:\Protocols\CMC_Fluorescence_96.prt", r"C:\Protocols\Pyrene_FluorSpectrum_HiRes_96.prt"])
+
+    def test_old_coumarin_configs_read_the_same_files(self):
+        # what the workflow read before measurements.yaml (commit 4d244b1b)
+        before = [("fluorescence", r"C:\Protocols\Coumarin_96.prt", "endpoint"),
+                  ("absorbance", r"C:\Protocols\Coumarin_Abs_96.prt", "endpoint"),
+                  ("Coumarin_FluorSpectrum_96", r"C:\Protocols\Coumarin_FluorSpectrum_96.prt", "spectrum"),
+                  ("Coumarin_AbsSpectrum_96", r"C:\Protocols\Coumarin_AbsSpectrum_96.prt", "spectrum")]
+        import yaml
+        for name in ("surfactant_dye_cmc.yaml", "surfactant_dye_cmc_queue/dye_last.yaml"):
+            c = yaml.safe_load(open(f"workflow_configs/{name}"))
+            self.assertEqual([r[:3] for r in read_protocols(c)["coumarin-6"]], before, name)
+
+    def test_plate_reads_cover_every_well_once(self):
+        c = config(READS=["intensity", "turbidity"])
+        reads = read_protocols(c)
+        self.assertEqual([r[0] for r in reads[workflow.PLATE_READS]], ["turbidity"])
+        wells = build_plan(c)["wells"]
+        calls = []
+
+        def read(paths, well_indices, **kwargs):
+            calls.append((tuple(paths), tuple(well_indices)))
+            return None
+
+        with tempfile.TemporaryDirectory() as folder:
+            lash = SimpleNamespace(simulate=True, logger=mock.Mock(), measure_wellplate=read)
+            result = workflow.measure_batch(lash, c, wells, 1, reads, np.random.default_rng(0), Path(folder))
+        self.assertEqual(len(calls), 2 * 4)  # plate trip + three dye trips, at two read times
+        self.assertEqual(len(calls[0][1]), 96)
+        self.assertEqual(len(result), 2 * 96)  # one row per well per read time, with turbidity merged in
+        self.assertTrue(result.turbidity_600.notna().all())
+
+    def test_unknown_read_and_missing_plate_size_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "no dye in this run"):
+            build_plan(config(READS=["intensity", "nonsense"]))
+        with self.assertRaisesRegex(ValueError, "no 48 WELL PLATE version"):
+            read_protocols(config(WELLPLATE_TYPE="48 WELL PLATE", READS=["intensity", "fluorescence_spectrum"]))
 
     def test_duplicate_dyes_are_refused(self):
         with self.assertRaisesRegex(ValueError, "own dye"):

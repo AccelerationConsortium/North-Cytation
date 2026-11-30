@@ -56,6 +56,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from workflows.helpers import measurements
 from workflows.helpers.well_plan import after_batch, plan_wells, stock_sources, top_up
 
 _WORKFLOW_NAME = Path(__file__).stem
@@ -72,12 +73,11 @@ SURFACTANT_STOCK_VIAL = "SDS_stock"
 SURFACTANT_REFILL_VIAL = "SDS_refill"  # same stock; tops up SURFACTANT_STOCK_VIAL (one vial or a list, used in order)
 SURFACTANT_STOCK_MM = 50.0
 SURFACTANT_CMC_MM = 8.6
-DYE = "coumarin-6"                  # key in surfactant_grid_ailsa._DYE_PROTOCOLS
+DYE = "coumarin-6"                  # a dye in robot_state/measurements.yaml
 DYE_STOCK_VIAL = "coumarin6_stock"
 DYE_STOCK_UM = 300.0                # coumarin-6 in ethanol (most that dissolves); the stock check measures it
 # Several dyes on one plate (None = the single DYE above). One entry per dye, all in
-# DYE_SOLVENT: {dye, stock_vial, stock_uM (null = from stocks.csv), fluorescence_protocol
-# (null = the dye's default), spectrum_protocols (list), absorbance_protocol (null = none)}.
+# DYE_SOLVENT: {dye, stock_vial, stock_uM (null = from stocks.csv)}.
 DYES = None
 DYE_SOLVENT = "ethanol"             # liquids.yaml name
 DYE_SOLVENT_VIAL = "ethanol"
@@ -92,6 +92,8 @@ WATER_VIAL_FILL_ML = 7.5
 TOTAL_VOLUME_UL = 200.0             # includes the dye
 DYE_VOLUME_UL = 25.0                # fixed dye-solution volume in every water well (substocks at 8x final)
 DYE_SOLVENT_EVAPORATES = True       # volatile dye solvent (ethanol): water + SDS fill TOTAL_VOLUME_UL; False for DMSO
+# Fixed well-transfer limits (not config settings; change them here). They set how strong
+# the substocks are, so each variable dose lands between them.
 WELL_MIN_UL = 5.0                   # smallest variable-volume transfer into a well
 WELL_MAX_UL = 195.0                 # largest (small tip 200 uL less its 5 uL margin)
 SURFACTANT_PREFERRED_MIN_UL = 75.0  # surfactant wells aim for at least this (more substocks if higher)
@@ -131,12 +133,10 @@ BLOCKS = [
 # Reads: one schedule (minutes after that batch is dispensed) per batch, in batch order.
 # Batch 2 follows Study 3 of the CMC/EE studies draft (0, 1, 2, 4, 8, 16 h), plus 12 h.
 BATCH_SCHEDULES_MIN = [[0], [0, 60, 120, 240, 480, 720, 960]]
-FLUORESCENCE_PROTOCOL_FILE = None   # None: the DYE's protocol in _DYE_PROTOCOLS
-ABSORBANCE_PROTOCOL_FILE = r"C:\Protocols\Coumarin_Abs_96.prt"  # None skips absorbance reads
-SPECTRUM_PROTOCOL_FILES = [         # spectral scans (Gen5 protocols with a Spectrum read); saved to spectra.csv
-    r"C:\Protocols\Coumarin_FluorSpectrum_96.prt",
-    r"C:\Protocols\Coumarin_AbsSpectrum_96.prt",
-]
+# What to read at every read time: kinds looked up per dye in robot_state/measurements.yaml
+# (intensity, absorbance, fluorescence_spectrum, absorbance_spectrum), plate reads such as
+# turbidity, or a protocol entry's name to pin one version (as here, the 10 nm / 5 nm scans).
+READS = ["intensity", "absorbance", "coumarin6_fl_spectrum_10nm", "coumarin6_abs_spectrum_5nm"]
 
 DISPENSE_ORDER = ["dye", "water", "surfactant", "solvent"]
 # Waits between components, per batch: [{"batch": 2, "after": "dye", "minutes": 30}]
@@ -148,18 +148,14 @@ RANDOMIZATION_SEED = 42
 VORTEX_SECONDS = 5
 
 _CONFIG_KEYS = [
-    "SIMULATE", "INPUT_VIAL_STATUS_FILE", "WELLPLATE_TYPE", "PLATE_KIND",
+    "SIMULATE", "INPUT_VIAL_STATUS_FILE", "WELLPLATE_TYPE",
     "SURFACTANT", "SURFACTANT_STOCK_VIAL", "SURFACTANT_REFILL_VIAL", "SURFACTANT_STOCK_MM",
     "SURFACTANT_CMC_MM",
     "DYE", "DYE_STOCK_VIAL", "DYE_STOCK_UM", "DYES", "DYE_SOLVENT", "DYE_SOLVENT_VIAL", "SOLVENT_REFILL_VIAL",
-    "STOCK_REFILL_TO_ML", "STOCK_REFILL_BELOW_ML",
-    "WATER_VIAL", "WATER_RESERVOIR", "WATER_VIAL_FILL_ML",
-    "TOTAL_VOLUME_UL", "DYE_VOLUME_UL", "DYE_SOLVENT_EVAPORATES", "WELL_MIN_UL", "WELL_MAX_UL", "SURFACTANT_PREFERRED_MIN_UL",
-    "SUBSTOCK_MIN_TRANSFER_UL",
-    "SURFACTANT_SUBSTOCK_ML", "SURFACTANT_SUBSTOCK_REFILL_ML", "DYE_SUBSTOCK_ML",
-    "DYE_SUBSTOCK_REFILL_ML", "STOCK_RESERVE_ML", "SUBSTOCK_MAX_AGE_HOURS",
-    "BLOCKS", "BATCH_SCHEDULES_MIN", "FLUORESCENCE_PROTOCOL_FILE", "ABSORBANCE_PROTOCOL_FILE", "SPECTRUM_PROTOCOL_FILES",
-    "DISPENSE_ORDER", "DISPENSE_PAUSES", "RANDOMIZED_ORDER", "RANDOMIZATION_SEED", "VORTEX_SECONDS",
+    "WATER_VIAL",
+    "TOTAL_VOLUME_UL", "DYE_VOLUME_UL", "DYE_SOLVENT_EVAPORATES",
+    "BLOCKS", "BATCH_SCHEDULES_MIN", "READS",
+    "DISPENSE_ORDER", "DISPENSE_PAUSES",
 ]
 
 _CONFIG_DOCS = {
@@ -167,9 +163,6 @@ _CONFIG_DOCS = {
                  "unit": None, "affects": []},
     "INPUT_VIAL_STATUS_FILE": {"description": "Vial layout CSV (repository-relative) for this run.",
                                "unit": None, "affects": ["vials", "liquids"], "shares": "vial_layout"},
-    "PLATE_KIND": {"description": "Which plate is loaded: fluorescence (black PS, clear bottom) or clear (clear PS). "
-                                  "Recorded with the run; does not change robot moves or reads.",
-                   "unit": None, "choices": ["fluorescence", "clear"], "affects": []},
     "WELLPLATE_TYPE": {"description": "Plate type (robot_state/wellplates.yaml); well count and volume limit come from there.",
                        "unit": None, "choices": ["96 WELL PLATE", "48 WELL PLATE", "24 WELL PLATE"],
                        "affects": ["plates"], "shares": "plate_type"},
@@ -186,7 +179,7 @@ _CONFIG_DOCS = {
     "SURFACTANT_CMC_MM": {"description": "Expected CMC (a guess is fine); surfactant_x_cmc and "
                                          "surfactant_around_cmc levels are set from it.",
                           "unit": "mM", "affects": ["liquids"], "ask": True},
-    "DYE": {"description": "Dye; selects the fluorescence protocol.", "unit": None,
+    "DYE": {"description": "Dye (robot_state/measurements.yaml); selects its protocols.", "unit": None,
             "choices": ["pyrene", "coumarin-6", "nile-red"], "affects": [], "shares": "dye"},
     "DYE_STOCK_VIAL": {"description": "Vial holding the concentrated dye stock (in DYE_SOLVENT).",
                        "unit": None, "affects": ["vials"]},
@@ -194,11 +187,10 @@ _CONFIG_DOCS = {
                                     "null = from status/stocks.csv by the stock vial's stock_id.",
                      "unit": "uM", "affects": ["vials", "liquids"]},
     "DYES": {"description": "Several dyes on one plate (null = the single DYE): list of {dye, stock_vial, "
-                            "stock_uM (null = from stocks.csv), fluorescence_protocol (null = the dye's), "
-                            "spectrum_protocols, absorbance_protocol (null = none)}. Every block is made "
-                            "once per dye; each dye's wells are read with its own protocols. All in DYE_SOLVENT; "
-                            "substocks are <dye>_sub_<n> (e.g. coumarin6_sub_1). Replaces DYE, DYE_STOCK_VIAL, "
-                            "DYE_STOCK_UM and the three protocol settings.",
+                            "stock_uM (null = from stocks.csv)}. Every block is made once per dye; each "
+                            "dye's wells are read with its own protocols (READS). All in DYE_SOLVENT; "
+                            "substocks are <dye>_sub_<n> (e.g. coumarin6_sub_1). Replaces DYE, DYE_STOCK_VIAL "
+                            "and DYE_STOCK_UM.",
              "unit": None, "affects": ["vials", "liquids", "duration"],
              "effect": "wells = wells per dye x number of dyes; one plate trip per dye at every read"},
     "DYE_SOLVENT": {"description": "Dye solvent liquid name (liquids.yaml).", "unit": None,
@@ -208,17 +200,8 @@ _CONFIG_DOCS = {
     "SOLVENT_REFILL_VIAL": {"description": "Large vial(s) of pure dye solvent, used in order: dye-substock diluent; "
                                            "also tops up DYE_SOLVENT_VIAL. One name or a list.",
                             "unit": None, "affects": ["vials", "liquids"]},
-    "STOCK_REFILL_TO_ML": {"description": "Surfactant stock and solvent vials are topped up to this from their refill vials.",
-                           "unit": "mL", "affects": ["duration"]},
-    "STOCK_REFILL_BELOW_ML": {"description": "Top up the surfactant stock or solvent vial when a draw would take it below this.",
-                              "unit": "mL", "affects": ["duration"],
-                              "effect": "each fill gives STOCK_REFILL_TO_ML - this to use"},
     "WATER_VIAL": {"description": "Water vial used for well make-up; refilled from WATER_RESERVOIR.",
                    "unit": None, "affects": ["vials"]},
-    "WATER_RESERVOIR": {"description": "Reservoir (pump) index for water.", "unit": None, "affects": []},
-    "WATER_VIAL_FILL_ML": {"description": "Water vial is refilled to this from WATER_RESERVOIR.",
-                           "unit": "mL", "affects": ["duration"],
-                           "effect": "refilled when a draw would take it below 2 mL"},
     "TOTAL_VOLUME_UL": {"description": "Final volume per well; includes the dye solution unless DYE_SOLVENT_EVAPORATES.",
                         "unit": "uL", "affects": ["liquids"]},
     "DYE_SOLVENT_EVAPORATES": {"description": "Dye solvent evaporates before reading: water + surfactant fill TOTAL_VOLUME_UL "
@@ -228,31 +211,6 @@ _CONFIG_DOCS = {
     "DYE_VOLUME_UL": {"description": "Dye-solution volume in every water well (sets the solvent fraction).",
                       "unit": "uL", "affects": ["liquids", "vials"],
                       "effect": "one dye substock per dye level, at dye x TOTAL/DYE_VOLUME"},
-    "WELL_MIN_UL": {"description": "Smallest variable-volume transfer into a well.", "unit": "uL",
-                    "affects": ["vials"], "effect": "higher -> more substocks"},
-    "WELL_MAX_UL": {"description": "Largest variable-volume transfer into a well.", "unit": "uL",
-                    "affects": ["vials"], "effect": "lower -> more substocks"},
-    "SURFACTANT_PREFERRED_MIN_UL": {"description": "Surfactant volume each well aims for at least; a substock is added when no source reaches it.",
-                                    "unit": "uL", "affects": ["vials", "liquids", "duration"],
-                                    "effect": "higher -> larger, more accurate volumes but more substocks (CMC block, 50 mM stock: 20 -> 1, 75 -> 2, 100 -> 4)"},
-    "SUBSTOCK_MIN_TRANSFER_UL": {"description": "Smallest parent transfer when making a substock.",
-                                 "unit": "uL", "affects": ["vials"],
-                                 "effect": "a substock needing less from every source gets an intermediate"},
-    "SURFACTANT_SUBSTOCK_ML": {"description": "Each surfactant substock is made, and topped up, to this.",
-                               "unit": "mL", "affects": ["liquids", "duration"]},
-    "SURFACTANT_SUBSTOCK_REFILL_ML": {"description": "Top up a surfactant substock (same recipe ratio) when a draw would take it below this.",
-                                      "unit": "mL", "affects": ["liquids", "duration"],
-                                      "effect": "each fill gives SURFACTANT_SUBSTOCK_ML - this to use"},
-    "DYE_SUBSTOCK_ML": {"description": "Each dye substock is made, and topped up, to this.", "unit": "mL",
-                        "affects": ["liquids", "duration"]},
-    "DYE_SUBSTOCK_REFILL_ML": {"description": "Top up a dye substock (same recipe ratio) when a draw would take it below this.",
-                               "unit": "mL", "affects": ["liquids", "duration"],
-                               "effect": "each fill gives DYE_SUBSTOCK_ML - this to use"},
-    "STOCK_RESERVE_ML": {"description": "Volume left in the dye stock (never refilled) and in the refill vials.",
-                         "unit": "mL", "affects": []},
-    "SUBSTOCK_MAX_AGE_HOURS": {"description": "Substocks left from earlier runs are reused up to this age (from when first made); older ones must be emptied.",
-                               "unit": "h", "affects": ["vials", "liquids"],
-                               "effect": "reused substocks need no new stock; a run refuses to start while an older or unrecorded substock vial is not empty"},
     "BLOCKS": {"description": "Plate contents: list of blocks, each a grid of surfactant x dye levels "
                               "(name, batch, matrix water/solvent, replicates, one of surfactant_mM, "
                               "surfactant_x_cmc or surfactant_around_cmc, dye_uM, optional skip pairs). "
@@ -264,25 +222,17 @@ _CONFIG_DOCS = {
     "BATCH_SCHEDULES_MIN": {"description": "Read times per batch (minutes after it is dispensed), one list per batch.",
                             "unit": "min", "affects": ["duration"],
                             "effect": "each batch waits until its last read before the next batch"},
-    "FLUORESCENCE_PROTOCOL_FILE": {"description": "Cytation fluorescence protocol; null = the DYE's default.",
-                                   "unit": None, "affects": ["duration"]},
-    "SPECTRUM_PROTOCOL_FILES": {"description": "Spectral-scan protocols read at every read time in the same plate trip "
-                                               "(one read type per protocol). Saved as spectra.csv: one row per well, "
-                                               "read and wavelength.",
-                                "unit": None, "affects": ["duration"]},
-    "ABSORBANCE_PROTOCOL_FILE": {"description": "Cytation absorbance protocol (dye peak + 750 nm); null skips absorbance.",
-                                 "unit": None, "affects": ["duration"]},
+    "READS": {"description": "Reads at every read time (robot_state/measurements.yaml): kinds looked up per "
+                             "dye (intensity, absorbance, fluorescence_spectrum, absorbance_spectrum), plate reads "
+                             "(turbidity), or a protocol entry's name to pin one version. A dye without that "
+                             "kind skips it. Spectra are saved to spectra.csv.",
+              "unit": None, "affects": ["duration"]},
     "DISPENSE_ORDER": {"description": "Order of components: water, solvent, surfactant, dye.", "unit": None,
                        "affects": []},
     "DISPENSE_PAUSES": {"description": "Waits between components: list of {batch, after (water/solvent/surfactant/dye), minutes}. "
                                        "The wait starts after the last well gets that component.",
                         "unit": "min", "affects": ["duration"],
                         "effect": "each pause adds its minutes to the batch, before the first read"},
-    "RANDOMIZED_ORDER": {"description": "Place each batch's wells at random free positions.", "unit": None,
-                         "affects": []},
-    "RANDOMIZATION_SEED": {"description": "Seed for well placement.", "unit": None, "affects": []},
-    "VORTEX_SECONDS": {"description": "Vortex time after making each substock.", "unit": "s",
-                       "affects": ["duration"]},
 }
 
 # Substocks this workflow makes: <SURFACTANT>_sub_<n>, dye_sub_<n>.
@@ -295,6 +245,13 @@ _SURFACTANT_LEVEL_KEYS = ("surfactant_mM", "surfactant_x_cmc", "surfactant_aroun
 _BLOCK_KEYS = {"name", "batch", "matrix", "replicates", *_SURFACTANT_LEVEL_KEYS, "dye_uM", "skip"}
 _AROUND_CMC_DEFAULTS = dict(low_x=0.5, high_x=3.0, focus=2.0, zero=True)
 _OTHER_DYE = "other_dye"  # planner component for other dyes' sources while one dye is planned
+# Fixed settings (not in the config; set at the top of this file). A config that still has
+# one keeps its own value.
+_FIXED = ("STOCK_REFILL_TO_ML", "STOCK_REFILL_BELOW_ML", "WATER_VIAL_FILL_ML", "WATER_RESERVOIR", "SUBSTOCK_MIN_TRANSFER_UL", "SURFACTANT_SUBSTOCK_ML", "SURFACTANT_SUBSTOCK_REFILL_ML", "DYE_SUBSTOCK_ML", "DYE_SUBSTOCK_REFILL_ML", "STOCK_RESERVE_ML", "SUBSTOCK_MAX_AGE_HOURS", "VORTEX_SECONDS", "RANDOMIZED_ORDER", "RANDOMIZATION_SEED", "PLATE_KIND")
+
+
+def _fixed(c, key):
+    return c[key] if key in c else globals()[key]
 _ROOT = Path(__file__).resolve().parents[1]
 # The small tip warns below ~2 mL in a vial, so the water vial is refilled above this.
 _WATER_VIAL_RESERVE_ML = 2.0
@@ -330,17 +287,12 @@ def _slug(dye):
 
 
 def dye_entries(c):
-    """One dict per dye: dye, stock_vial, stock_uM, prefix (substock names), fluorescence_protocol,
-    absorbance_protocol, spectrum_protocols. A single-DYE config gives one entry."""
+    """One dict per dye: dye, stock_vial, stock_uM, prefix (substock names).
+    A single-DYE config gives one entry."""
     if not c.get("DYES"):
-        return [dict(dye=c["DYE"], stock_vial=c["DYE_STOCK_VIAL"], stock_uM=c["DYE_STOCK_UM"],
-                     prefix="dye_sub", fluorescence_protocol=c["FLUORESCENCE_PROTOCOL_FILE"],
-                     absorbance_protocol=c["ABSORBANCE_PROTOCOL_FILE"],
-                     spectrum_protocols=list(c["SPECTRUM_PROTOCOL_FILES"] or []))]
+        return [dict(dye=c["DYE"], stock_vial=c["DYE_STOCK_VIAL"], stock_uM=c["DYE_STOCK_UM"], prefix="dye_sub")]
     return [dict(dye=d.get("dye"), stock_vial=d.get("stock_vial"), stock_uM=d.get("stock_uM"),
-                 prefix=f"{_slug(d.get('dye'))}_sub", fluorescence_protocol=d.get("fluorescence_protocol"),
-                 absorbance_protocol=d.get("absorbance_protocol"),
-                 spectrum_protocols=list(d.get("spectrum_protocols") or []))
+                 prefix=f"{_slug(d.get('dye'))}_sub")
             for d in c["DYES"]]
 
 
@@ -393,9 +345,9 @@ def planning_rules(c, dye=None):
     return dict(
         total_ul=c["TOTAL_VOLUME_UL"], dye_ul=c["DYE_VOLUME_UL"],
         dye_solvent_evaporates=c["DYE_SOLVENT_EVAPORATES"],
-        well_min_ul=c["WELL_MIN_UL"], well_max_ul=c["WELL_MAX_UL"],
-        preferred_min_ul={"surfactant": c["SURFACTANT_PREFERRED_MIN_UL"]},
-        substock_min_transfer_ul=c["SUBSTOCK_MIN_TRANSFER_UL"],
+        well_min_ul=WELL_MIN_UL, well_max_ul=WELL_MAX_UL,
+        preferred_min_ul={"surfactant": SURFACTANT_PREFERRED_MIN_UL},
+        substock_min_transfer_ul=_fixed(c, "SUBSTOCK_MIN_TRANSFER_UL"),
         stocks={"surfactant": {"vial": c["SURFACTANT_STOCK_VIAL"], "conc": c["SURFACTANT_STOCK_MM"]},
                 "dye": {"vial": d["stock_vial"], "conc": d["stock_uM"]}},
         water_vial=c["WATER_VIAL"], solvent_vial=c["DYE_SOLVENT_VIAL"],
@@ -403,10 +355,10 @@ def planning_rules(c, dye=None):
         # the first, and the run draws from the next one when it runs low (_solvent_vial_for)
         solvent_diluent_vial=_vial_list(c["SOLVENT_REFILL_VIAL"])[0],
         # _OTHER_DYE: other dyes' sources while one dye is planned (see plan_batch); same sizes as dye.
-        substock_ml={"surfactant": c["SURFACTANT_SUBSTOCK_ML"], "dye": c["DYE_SUBSTOCK_ML"],
-                     _OTHER_DYE: c["DYE_SUBSTOCK_ML"]},
-        substock_refill_ml={"surfactant": c["SURFACTANT_SUBSTOCK_REFILL_ML"],
-                            "dye": c["DYE_SUBSTOCK_REFILL_ML"], _OTHER_DYE: c["DYE_SUBSTOCK_REFILL_ML"]},
+        substock_ml={"surfactant": _fixed(c, "SURFACTANT_SUBSTOCK_ML"), "dye": _fixed(c, "DYE_SUBSTOCK_ML"),
+                     _OTHER_DYE: _fixed(c, "DYE_SUBSTOCK_ML")},
+        substock_refill_ml={"surfactant": _fixed(c, "SURFACTANT_SUBSTOCK_REFILL_ML"),
+                            "dye": _fixed(c, "DYE_SUBSTOCK_REFILL_ML"), _OTHER_DYE: _fixed(c, "DYE_SUBSTOCK_REFILL_ML")},
         vial_capacity_ml=_VIAL_CAPACITY_ML,
         substock_prefix={"surfactant": f"{c['SURFACTANT']}_sub", "dye": d["prefix"]},
     )
@@ -499,21 +451,19 @@ def validate_pauses(c):
 
 
 def validate_dyes(c):
-    """Each dye: known, its own stock vial, a positive stock concentration, and protocol
-    files with different names (a dye's data is found by protocol file name)."""
-    from workflows.surfactant_grid_ailsa import _DYE_PROTOCOLS
+    """Each dye: known in measurements.yaml, its own stock vial and a positive stock
+    concentration; READS resolve to protocols that exist for this plate size."""
     if c.get("DYES") is not None:
         if not isinstance(c["DYES"], list) or not c["DYES"] or not all(isinstance(d, dict) for d in c["DYES"]):
-            raise ValueError("DYES must be a non-empty list of {dye, stock_vial, ...} or null")
-        allowed = {"dye", "stock_vial", "stock_uM", "fluorescence_protocol", "spectrum_protocols",
-                   "absorbance_protocol"}
+            raise ValueError("DYES must be a non-empty list of {dye, stock_vial, stock_uM} or null")
         for d in c["DYES"]:
-            if set(d) - allowed:
-                raise ValueError(f"DYES entry {d.get('dye')!r}: unknown keys {sorted(set(d) - allowed)}")
-            if not isinstance(d.get("spectrum_protocols", []), (list, type(None))):
-                raise ValueError(f"DYES entry {d.get('dye')!r}: spectrum_protocols must be a list of protocol paths")
-    elif not isinstance(c["SPECTRUM_PROTOCOL_FILES"], list):
-        raise ValueError("SPECTRUM_PROTOCOL_FILES must be a list of protocol paths")
+            if set(d) - {"dye", "stock_vial", "stock_uM"}:
+                raise ValueError(f"DYES entry {d.get('dye')!r}: unknown keys "
+                                 f"{sorted(set(d) - {'dye', 'stock_vial', 'stock_uM'})} (protocols now come from READS)")
+    reads = c["READS"]
+    if not isinstance(reads, list) or not reads or not all(isinstance(r, str) and r for r in reads) \
+            or len(set(reads)) != len(reads):
+        raise ValueError("READS must be a non-empty list of different read kinds or protocol names")
     entries = dye_entries(c)
     for key in ("dye", "stock_vial", "prefix"):
         values = [d[key] for d in entries]
@@ -521,20 +471,14 @@ def validate_dyes(c):
             raise ValueError(f"Each dye needs its own {key} (got {values})")
     for d in entries:
         where = f"Dye {d['dye']!r}"
-        if d["dye"] not in _DYE_PROTOCOLS:
-            raise ValueError(f"{where}: unknown dye; known: {', '.join(sorted(_DYE_PROTOCOLS))}")
+        if d["dye"] not in measurements.dyes():
+            raise ValueError(f"{where}: unknown dye; known: {', '.join(measurements.dyes())}")
         if not isinstance(d["stock_vial"], str) or not d["stock_vial"]:
             raise ValueError(f"{where}: needs a stock_vial")
         conc = d["stock_uM"]
         if isinstance(conc, bool) or not isinstance(conc, (int, float)) or not math.isfinite(conc) or conc <= 0:
             raise ValueError(f"{where}: stock concentration must be positive (got {conc!r})")
-        spectra = d["spectrum_protocols"]
-        if not all(isinstance(x, str) and x for x in spectra):
-            raise ValueError(f"{where}: spectrum protocols must be protocol paths")
-        stems = [Path(x).stem for x in spectra] + [Path(x).stem for x in
-                                                    (d["fluorescence_protocol"], d["absorbance_protocol"]) if x]
-        if len(set(stems)) != len(stems):
-            raise ValueError(f"{where}: each protocol file needs a different name (its data is found by file name)")
+    read_protocols(c)  # every read resolves, and exists for this plate size
 
 
 def validate_config(c):
@@ -547,29 +491,26 @@ def validate_config(c):
                          f"{layout['max_ul']:g} uL limit of a {c['WELLPLATE_TYPE']}")
     validate_dyes(c)
     for key in ("SURFACTANT_STOCK_MM", "SURFACTANT_CMC_MM", "TOTAL_VOLUME_UL",
-                "DYE_VOLUME_UL", "WELL_MIN_UL", "WELL_MAX_UL", "SURFACTANT_PREFERRED_MIN_UL",
-                "SUBSTOCK_MIN_TRANSFER_UL",
+                "DYE_VOLUME_UL", "SUBSTOCK_MIN_TRANSFER_UL",
                 "SURFACTANT_SUBSTOCK_ML", "DYE_SUBSTOCK_ML", "WATER_VIAL_FILL_ML",
                 "SURFACTANT_SUBSTOCK_REFILL_ML", "DYE_SUBSTOCK_REFILL_ML",
                 "STOCK_REFILL_TO_ML", "STOCK_REFILL_BELOW_ML", "SUBSTOCK_MAX_AGE_HOURS"):
-        if not isinstance(c[key], (int, float)) or not math.isfinite(c[key]) or c[key] <= 0:
+        if not isinstance(_fixed(c, key), (int, float)) or not math.isfinite(_fixed(c, key)) or _fixed(c, key) <= 0:
             raise ValueError(f"{key} must be positive")
-    if c["DYE_VOLUME_UL"] >= c["TOTAL_VOLUME_UL"] or c["WELL_MIN_UL"] > c["WELL_MAX_UL"]:
-        raise ValueError("Need DYE_VOLUME_UL < TOTAL_VOLUME_UL and WELL_MIN_UL <= WELL_MAX_UL")
+    if c["DYE_VOLUME_UL"] >= c["TOTAL_VOLUME_UL"]:
+        raise ValueError("Need DYE_VOLUME_UL < TOTAL_VOLUME_UL")
     for fill, below in (("SURFACTANT_SUBSTOCK_ML", "SURFACTANT_SUBSTOCK_REFILL_ML"),
                         ("DYE_SUBSTOCK_ML", "DYE_SUBSTOCK_REFILL_ML"),
                         ("STOCK_REFILL_TO_ML", "STOCK_REFILL_BELOW_ML")):
-        if not c[below] < c[fill] <= _VIAL_CAPACITY_ML:
+        if not _fixed(c, below) < _fixed(c, fill) <= _VIAL_CAPACITY_ML:
             raise ValueError(f"Need {below} < {fill} <= {_VIAL_CAPACITY_ML:g} mL")
-    if not c["WELL_MIN_UL"] <= c["SURFACTANT_PREFERRED_MIN_UL"] <= c["WELL_MAX_UL"]:
-        raise ValueError("SURFACTANT_PREFERRED_MIN_UL must be between WELL_MIN_UL and WELL_MAX_UL")
     for schedule in c["BATCH_SCHEDULES_MIN"]:
         if not schedule or schedule[0] != 0 or list(schedule) != sorted(set(schedule)):
             raise ValueError("Each BATCH_SCHEDULES_MIN list must start at 0 and increase")
     validate_blocks(c)
     validate_pauses(c)
     validate_refill_vials(c)
-    if c["PLATE_KIND"] not in ("fluorescence", "clear"):
+    if _fixed(c, "PLATE_KIND") not in ("fluorescence", "clear"):
         raise ValueError("PLATE_KIND must be fluorescence (black, clear bottom) or clear")
     if sorted(c["DISPENSE_ORDER"]) != sorted(_COMPONENTS):
         raise ValueError(f"DISPENSE_ORDER must list {', '.join(_COMPONENTS)} once each")
@@ -765,7 +706,7 @@ def reusable_substocks(c, inventory, record, now):
     import fnmatch
     surfactant_prefix = planning_rules(c)["substock_prefix"]["surfactant"]
     rows = {r.vial: r for r in record.itertuples()} if not record.empty else {}
-    refill_ml = {"surfactant": c["SURFACTANT_SUBSTOCK_REFILL_ML"], "dye": c["DYE_SUBSTOCK_REFILL_ML"]}
+    refill_ml = {"surfactant": _fixed(c, "SURFACTANT_SUBSTOCK_REFILL_ML"), "dye": _fixed(c, "DYE_SUBSTOCK_REFILL_ML")}
     sources, problems = [], []
     for vial in sorted(inventory.index):
         if not any(fnmatch.fnmatch(vial, p) for p in _PRODUCT_VIALS):
@@ -787,9 +728,9 @@ def reusable_substocks(c, inventory, record, now):
             problems.append(f"{vial} holds {r.material} in {r.solvent}, not this run's {material} in {solvent}")
             continue
         age_h = (now - datetime.fromisoformat(r.made_at)).total_seconds() / 3600
-        if age_h > c["SUBSTOCK_MAX_AGE_HOURS"]:
+        if age_h > _fixed(c, "SUBSTOCK_MAX_AGE_HOURS"):
             problems.append(f"{vial} was made {age_h:.0f} h ago (limit SUBSTOCK_MAX_AGE_HOURS = "
-                            f"{c['SUBSTOCK_MAX_AGE_HOURS']:g} h)")
+                            f"{_fixed(c, "SUBSTOCK_MAX_AGE_HOURS"):g} h)")
             continue
         sources.append(dict(name=vial, component=r.component, conc=r.conc * stock_conc / r.stock_conc,
                             kind="substock", volume_ml=float(r.volume_ml), parent=r.parent,
@@ -834,7 +775,7 @@ def build_plan(config, reused=None):
     """
     c = resolve_stocks(config)
     validate_config(c)
-    rng = np.random.default_rng(c["RANDOMIZATION_SEED"]) if c["RANDOMIZED_ORDER"] else None
+    rng = np.random.default_rng(_fixed(c, "RANDOMIZATION_SEED")) if _fixed(c, "RANDOMIZED_ORDER") else None
     sources, used = starting_sources(c, reused), set()
     all_wells, all_recipes, batch_sources = [], [], {}
     for batch in range(1, len(c["BATCH_SCHEDULES_MIN"]) + 1):
@@ -868,59 +809,80 @@ def total_demand(plan):
 # ============================================================================
 
 def read_protocols(c):
-    """{dye: [(label, protocol path, kind)]}: each dye's reads; kind is "endpoint" (one row
-    per well, merged into results.csv) or "spectrum" (wavelengths x wells, saved to spectra.csv)."""
-    from workflows.surfactant_grid_ailsa import _DYE_PROTOCOLS, _PLATE_PROTOCOL_SUFFIX
-    out = {}
+    """{dye: [(label, protocol path, kind, channels)]} from READS and robot_state/measurements.yaml,
+    plus PLATE_READS: reads of every well (e.g. turbidity). kind is "endpoint" (one row per well,
+    merged into results.csv; labels fluorescence / absorbance / the protocol name) or
+    "spectrum" (wavelengths x wells, saved to spectra.csv; label = file stem)."""
+    def entry(p):
+        path = measurements.path(p, c["WELLPLATE_TYPE"])
+        if p["kind"] in measurements.SPECTRUM_KINDS:
+            return (Path(path).stem, path, "spectrum", None)
+        label = ("fluorescence" if p["kind"] == "intensity" else "absorbance") if p["scope"] == "dye" else p["name"]
+        return (label, path, "endpoint", list(p.get("channels") or []))
+
+    out, plate = {}, []
     for d in dye_entries(c):
-        if d["dye"] not in _DYE_PROTOCOLS:
-            raise ValueError(f"Unknown DYE {d['dye']}")
-        fluorescence = (d["fluorescence_protocol"]
-                        or _DYE_PROTOCOLS[d["dye"]]["fluorescence_protocol_file"].format(
-                            plate=_PLATE_PROTOCOL_SUFFIX[c["WELLPLATE_TYPE"]]))
-        reads = [("fluorescence", fluorescence, "endpoint")]
-        if d["absorbance_protocol"]:
-            reads.append(("absorbance", d["absorbance_protocol"], "endpoint"))
-        for path in d["spectrum_protocols"]:
-            reads.append((Path(path).stem, path, "spectrum"))
+        reads = []
+        for read in c["READS"]:
+            p = measurements.resolve(read, d["dye"])
+            if p is None or p["scope"] == "plate":
+                continue
+            reads.append(entry(p))
+        labels = [r[0] for r in reads]
+        if len(set(labels)) != len(labels):
+            raise ValueError(f"Dye {d['dye']!r}: two reads of the same kind ({labels}); READS takes one per kind")
         out[d["dye"]] = reads
+    for read in c["READS"]:
+        if read in measurements.table()["protocols"] and measurements.protocol(read)["scope"] == "plate":
+            plate.append(entry(measurements.protocol(read)))
+        elif read not in measurements.table()["protocols"] and not any(
+                measurements.dye(d["dye"])["reads"].get(read) for d in dye_entries(c)):
+            raise ValueError(f"READS {read!r}: no dye in this run has that kind of read, and it is not a protocol "
+                             f"in {measurements.FILE.name}")
+    if plate:
+        out[PLATE_READS] = plate
     return out
 
 
+PLATE_READS = "_plate"  # read_protocols() key for reads of every well
+
+
 def add_ratio(frame, dye):
-    """Pyrene-style dyes (primary metric "ratio"): add ratio = first / second channel
+    """Pyrene-style dyes (metric "ratio"): add ratio = first / second intensity channel
     (I1/I3 for pyrene, 373/384 nm) where both were read."""
-    from workflows.surfactant_grid_ailsa import _DYE_PROTOCOLS
-    info = _DYE_PROTOCOLS.get(dye, {})
-    if info.get("primary_metric") != "ratio":
+    columns = measurements.ratio_columns(dye) if dye in measurements.dyes() else None
+    if columns is None:
         return frame
-    first, second = (f"fluorescence_{ch}" for ch in list(info["raw_column_mapping"])[:2])
+    first, second = columns
     if first in frame and second in frame:
         frame = frame.copy()
         frame["ratio"] = frame[first] / frame[second].where(frame[second] != 0)
     return frame
 
 
-def simulate_read(wells, label, c, rng, dye=None):
+def simulate_read(wells, label, c, rng, dye=None, channels=None):
     """Synthetic plate data in Cytation layout (index A1.., columns (protocol, channel)).
 
     Shapes only, not real values: dye binding K = 2 /mM to micellised surfactant
-    (smooth over 5% of the CMC), and absorbance at 5e4 /M/cm over a 0.6 cm path."""
-    from workflows.surfactant_grid_ailsa import _DYE_PROTOCOLS
+    (smooth over 5% of the CMC), and absorbance at 5e4 /M/cm over a 0.6 cm path.
+    channels: the protocol's reader columns (default: the dye's intensity or absorbance)."""
     cmc, dye_uM = c["SURFACTANT_CMC_MM"], wells.dye_uM.to_numpy()
     scale = 0.05 * cmc
     micellar = scale * np.logaddexp(0.0, (wells.surfactant_mM.to_numpy() - cmc) / scale)
     bound = np.where(wells.matrix == "solvent", 1.0, 2.0 * micellar / (1 + 2.0 * micellar))
     noise = lambda n: 1 + 0.03 * rng.standard_normal(n)
-    name = dye or dye_entries(c)[0]["dye"]
+    name = dye if dye and dye != PLATE_READS else dye_entries(c)[0]["dye"]
+    if channels is None:
+        kind = "intensity" if label == "fluorescence" else "absorbance"
+        p = measurements.resolve(kind, name)
+        channels = list(p["channels"]) if p else ["460", "750"]
     if label == "fluorescence":
-        # every channel the dye's protocol reads (pyrene: 334_373 and 334_384), e.g. 485_530
+        # every channel the protocol reads (pyrene: 334_373 and 334_384), e.g. 470_510
         data = {channel: (50 + dye_uM * (100 + (2000 - 300 * k) * bound)) * noise(len(wells))
-                for k, channel in enumerate(_DYE_PROTOCOLS[name]["raw_column_mapping"])}
-    else:
-        peak = _DYE_PROTOCOLS[name].get("absorbance_column", "absorbance_460").removeprefix("absorbance_")
-        data = {peak: (0.04 + dye_uM * 0.05 * 0.6 * noise(len(wells))),
-                "750": np.full(len(wells), 0.04)}
+                for k, channel in enumerate(channels)}
+    else:  # first channel carries the dye, the rest are baselines (e.g. 750 nm)
+        data = {channel: (0.04 + dye_uM * 0.05 * 0.6 * noise(len(wells))) if k == 0 else np.full(len(wells), 0.04)
+                for k, channel in enumerate(channels)}
     frame = pd.DataFrame(data, index=wells.well_position.to_numpy())
     frame.columns = pd.MultiIndex.from_tuples([(f"rep1_{label}", col) for col in frame.columns])
     return frame
@@ -984,19 +946,19 @@ def refill_table(c, recipes):
     """How each vial is refilled: {vial: dict(fill_ml, below_ml, how, recipe)}.
     how: "recipe" (top up in the recipe's ratio), "reservoir", or a list of refill vials.
     A vial not in the table is never refilled and keeps STOCK_RESERVE_ML."""
-    table = {c["WATER_VIAL"]: dict(fill_ml=c["WATER_VIAL_FILL_ML"], below_ml=_WATER_VIAL_RESERVE_ML,
+    table = {c["WATER_VIAL"]: dict(fill_ml=_fixed(c, "WATER_VIAL_FILL_ML"), below_ml=_WATER_VIAL_RESERVE_ML,
                                    how="reservoir", recipe=None)}
     for vial, refill in refillable(c).items():
-        table[vial] = dict(fill_ml=c["STOCK_REFILL_TO_ML"], below_ml=c["STOCK_REFILL_BELOW_ML"],
+        table[vial] = dict(fill_ml=_fixed(c, "STOCK_REFILL_TO_ML"), below_ml=_fixed(c, "STOCK_REFILL_BELOW_ML"),
                            how=refill, recipe=None)
     for r in recipes.itertuples():
-        below = c["SURFACTANT_SUBSTOCK_REFILL_ML"] if r.component == "surfactant" else c["DYE_SUBSTOCK_REFILL_ML"]
+        below = _fixed(c, "SURFACTANT_SUBSTOCK_REFILL_ML") if r.component == "surfactant" else _fixed(c, "DYE_SUBSTOCK_REFILL_ML")
         table[r.name] = dict(fill_ml=r.volume_ml, below_ml=below, how="recipe", recipe=r)
     return table
 
 
 def _rule(c, table, vial):
-    return table.get(vial, dict(fill_ml=None, below_ml=c["STOCK_RESERVE_ML"], how=None, recipe=None))
+    return table.get(vial, dict(fill_ml=None, below_ml=_fixed(c, "STOCK_RESERVE_ML"), how=None, recipe=None))
 
 
 def refill_table_frame(table):
@@ -1020,7 +982,7 @@ def check_vials(c, plan, inventory):
         if inventory.loc[recipe.name, "vial_volume"] > 0.05:
             raise ValueError(f"Substock vial {recipe.name} must start empty "
                              f"(has {inventory.loc[recipe.name, 'vial_volume']:.2f} mL)")
-    reserve = c["STOCK_RESERVE_ML"]
+    reserve = _fixed(c, "STOCK_RESERVE_ML")
     for d in dye_entries(c):
         need = demand.get(d["stock_vial"], 0.0)
         if need <= 0:
@@ -1030,7 +992,7 @@ def check_vials(c, plan, inventory):
             raise ValueError(f"{d['stock_vial']}: needs {need:.2f} mL + {reserve:g} mL reserve, has {have:.2f} mL")
     for vial, refills_for in refills.items():
         # The refill vials cover what the working vial can't, plus anything drawn from them directly.
-        from_working = inventory.loc[vial, "vial_volume"] - c["STOCK_REFILL_BELOW_ML"]
+        from_working = inventory.loc[vial, "vial_volume"] - _fixed(c, "STOCK_REFILL_BELOW_ML")
         need = max(0.0, demand.get(vial, 0.0) - from_working) + sum(demand.get(r, 0.0) for r in refills_for)
         have = sum(max(0.0, inventory.loc[r, "vial_volume"] - reserve) for r in refills_for)
         if need > have + 1e-9:
@@ -1047,7 +1009,7 @@ def _add_to_substock(lash_e, c, recipe, parent_ml, diluent_ml, table, label):
     ensure_volume(lash_e, c, recipe.parent, parent_ml, table)
     components = []
     if recipe.diluent == c["WATER_VIAL"]:  # water for substocks comes from the reservoir
-        components.append({"reservoir": c["WATER_RESERVOIR"], "volume_mL": diluent_ml, "liquid": "water"})
+        components.append({"reservoir": _fixed(c, "WATER_RESERVOIR"), "volume_mL": diluent_ml, "liquid": "water"})
     else:
         diluent = _solvent_vial_for(lash_e, c, recipe.diluent, diluent_ml)
         ensure_volume(lash_e, c, diluent, diluent_ml, table)
@@ -1056,7 +1018,7 @@ def _add_to_substock(lash_e, c, recipe, parent_ml, diluent_ml, table, label):
     components.append({"source_vial": recipe.parent, "volume_mL": parent_ml, "liquid": liquid})
     lash_e.logger.info(f"{label} {recipe.name}: {parent_ml:.3f} mL {recipe.parent} + "
                        f"{diluent_ml:.3f} mL {recipe.diluent}")
-    lash_e.nr_robot.create_substock(recipe.name, components, vortex_time=c["VORTEX_SECONDS"])
+    lash_e.nr_robot.create_substock(recipe.name, components, vortex_time=_fixed(c, "VORTEX_SECONDS"))
 
 
 def _solvent_vial_for(lash_e, c, planned, need_ml):
@@ -1066,7 +1028,7 @@ def _solvent_vial_for(lash_e, c, planned, need_ml):
     if planned not in vials or len(vials) == 1:
         return planned
     for vial in vials:
-        if _volume(lash_e, vial) - need_ml >= c["STOCK_RESERVE_ML"] - 1e-9:
+        if _volume(lash_e, vial) - need_ml >= _fixed(c, "STOCK_RESERVE_ML") - 1e-9:
             return vial
     return vials[-1]  # none has enough: ensure_volume reports it
 
@@ -1087,17 +1049,17 @@ def ensure_volume(lash_e, c, vial, need_ml, table):
     if rule["how"] == "recipe":
         r = rule["recipe"]
         parent_ml, diluent_ml = top_up(fill, r.parent_ml / r.volume_ml, current,
-                                       c["SUBSTOCK_MIN_TRANSFER_UL"] / 1000, _VIAL_CAPACITY_ML)
+                                       _fixed(c, "SUBSTOCK_MIN_TRANSFER_UL") / 1000, _VIAL_CAPACITY_ML)
         _add_to_substock(lash_e, c, r, parent_ml, diluent_ml, table, "Topping up")
     elif rule["how"] == "reservoir":
-        lash_e.nr_robot.refill_vial(vial, fill, reservoir=c["WATER_RESERVOIR"], liquid="water")
+        lash_e.nr_robot.refill_vial(vial, fill, reservoir=_fixed(c, "WATER_RESERVOIR"), liquid="water")
     else:
         # Refill vials in order: empty the first (down to its reserve) before the next.
         liquid = c["SURFACTANT"] if vial == c["SURFACTANT_STOCK_VIAL"] else c["DYE_SOLVENT"]
         for source in rule["how"]:
             current = _volume(lash_e, vial)
-            add = min(fill - current, _volume(lash_e, source) - c["STOCK_RESERVE_ML"])
-            if add >= c["SUBSTOCK_MIN_TRANSFER_UL"] / 1000:  # a sliver left above the reserve: use the next source
+            add = min(fill - current, _volume(lash_e, source) - _fixed(c, "STOCK_RESERVE_ML"))
+            if add >= _fixed(c, "SUBSTOCK_MIN_TRANSFER_UL") / 1000:  # a sliver left above the reserve: use the next source
                 lash_e.logger.info(f"Refilling {vial} from {source}: +{add:.3f} mL")
                 lash_e.nr_robot.refill_vial(vial, current + add, source_vial=source, liquid=liquid)
             if _volume(lash_e, vial) >= fill - 1e-9:
@@ -1188,8 +1150,40 @@ def measure_batch(lash_e, c, wells, batch, reads, rng, output_dir, earlier=None)
     reads: read_protocols(c) ({dye: reads}, one plate trip per dye with only that dye's
     wells), or one list of reads for every well."""
     from workflows.helpers._planning_markers import mark_clock_start, mark_wait_until
-    groups = reads if isinstance(reads, dict) else {None: reads}
+    groups = dict(reads) if isinstance(reads, dict) else {None: reads}
+    plate_reads = groups.pop(PLATE_READS, [])
     results = []
+
+    def read_parts(group_wells, group_reads, dye, minutes, read_at_holder):
+        """One plate trip: (endpoint columns per well, or None); spectra are saved directly."""
+        raw = lash_e.measure_wellplate([r[1] for r in group_reads], group_wells.well_index.tolist(),
+                                       plate_type=c["WELLPLATE_TYPE"])
+        read_at_holder.append(datetime.now().isoformat(timespec="seconds"))
+        merged = group_wells[["well_position"]].copy()
+        for label, path, kind, *rest in group_reads:
+            channels = rest[0] if rest else None
+            if raw is None:
+                if not lash_e.simulate:
+                    raise RuntimeError(f"No plate data for batch {batch}, t={minutes} min")
+                part = (simulate_spectrum(group_wells, label, rng) if kind == "spectrum"
+                        else simulate_read(group_wells, label, c, rng, dye, channels))
+            else:
+                stem = Path(path).stem
+                # measure_wellplate labels each protocol's columns rep1_<protocol file stem>
+                part = raw[[col for col in raw.columns if col[0] == f"rep1_{stem}"]]
+                if part.empty:
+                    raise RuntimeError(f"No columns for {stem} in the plate data")
+            if kind == "spectrum":
+                save_spectra(spectrum_to_long(part, label), group_wells, batch, minutes, read_at_holder[-1], output_dir)
+                continue
+            columns = raw_to_columns(part, label)
+            missing = [ch for ch in channels or [] if f"{label}_{ch}" not in columns]
+            if missing:  # the .prt file reads something other than measurements.yaml says
+                lash_e.logger.warning(f"{Path(path).name}: expected reader columns {missing} not in the data "
+                                      f"(got {[col for col in columns if col != 'well_position']}); "
+                                      "check robot_state/measurements.yaml")
+            merged = merged.merge(columns, on="well_position", how="left", validate="one_to_one")
+        return raw, merged
     t0 = time.monotonic()
     clock = f"batch{batch}"
     mark_clock_start(lash_e.logger, clock)
@@ -1199,31 +1193,21 @@ def measure_batch(lash_e, c, wells, batch, reads, rng, output_dir, earlier=None)
         wait = t0 + minutes * 60 - time.monotonic()
         if wait > 0 and not lash_e.simulate:
             time.sleep(wait)
+        plate_columns = None
+        if plate_reads:  # every well, one trip, before the per-dye reads
+            raw, plate_columns = read_parts(wells, plate_reads, PLATE_READS, minutes, [])
+            if raw is not None:
+                raw.to_csv(output_dir / f"raw_batch{batch}_t{minutes}_plate.csv")
         for dye, dye_reads in groups.items():
             mine = wells if dye is None or len(groups) == 1 else wells[wells.dye == dye]
             if mine.empty:
                 continue
-            raw = lash_e.measure_wellplate([path for _, path, _ in dye_reads], mine.well_index.tolist(),
-                                           plate_type=c["WELLPLATE_TYPE"])
-            read_at = datetime.now().isoformat(timespec="seconds")
-            merged = mine.copy()
-            for label, path, kind in dye_reads:
-                if raw is None:
-                    if not lash_e.simulate:
-                        raise RuntimeError(f"No plate data for batch {batch}, t={minutes} min")
-                    part = (simulate_spectrum(mine, label, rng) if kind == "spectrum"
-                            else simulate_read(mine, label, c, rng, dye))
-                else:
-                    stem = Path(path).stem
-                    # measure_wellplate labels each protocol's columns rep1_<protocol file stem>
-                    part = raw[[col for col in raw.columns if col[0] == f"rep1_{stem}"]]
-                    if part.empty:
-                        raise RuntimeError(f"No columns for {stem} in the plate data")
-                if kind == "spectrum":
-                    save_spectra(spectrum_to_long(part, label), mine, batch, minutes, read_at, output_dir)
-                    continue
-                merged = merged.merge(raw_to_columns(part, label), on="well_position", how="left",
-                                      validate="one_to_one")
+            stamp = []
+            raw, columns = read_parts(mine, dye_reads, dye, minutes, stamp)
+            read_at = stamp[-1]
+            merged = mine.merge(columns, on="well_position", how="left", validate="one_to_one")
+            if plate_columns is not None:
+                merged = merged.merge(plate_columns, on="well_position", how="left", validate="one_to_one")
             merged = add_ratio(merged, dye or dye_entries(c)[0]["dye"])
             merged["timepoint_min"] = minutes
             merged["elapsed_actual_min"] = (time.monotonic() - t0) / 60
@@ -1281,7 +1265,7 @@ def run_analysis(c, output_dir, started, simulate, logger):
             logger.warning(f"Could not save environment data before the analysis ({type(e).__name__}: {e})")
     entries = dye_entries(c)
     if len(entries) == 1:
-        _analyze_one(output_dir, entries[0], logger)
+        _analyze_one(c, output_dir, entries[0], logger)
         return
     # Several dyes: each gets its own folder (by_dye/<dye>) holding only its wells, analysed on its own.
     for d in entries:
@@ -1290,7 +1274,7 @@ def run_analysis(c, output_dir, started, simulate, logger):
         except Exception as e:
             logger.warning(f"Could not prepare the {d['dye']} analysis ({type(e).__name__}: {e}); data are saved")
             continue
-        _analyze_one(folder, d, logger)
+        _analyze_one(c, folder, d, logger)
 
 
 def split_by_dye(c, output_dir, d):
@@ -1308,28 +1292,27 @@ def split_by_dye(c, output_dir, d):
     if env.is_dir():
         shutil.copytree(env, folder / "environmental_metadata", dirs_exist_ok=True)
     single = {k: (v.item() if hasattr(v, "item") else v) for k, v in c.items() if k in _CONFIG_KEYS}
-    single.update(DYE=d["dye"], DYE_STOCK_VIAL=d["stock_vial"], DYE_STOCK_UM=float(d["stock_uM"]), DYES=None,
-                  FLUORESCENCE_PROTOCOL_FILE=d["fluorescence_protocol"],
-                  ABSORBANCE_PROTOCOL_FILE=d["absorbance_protocol"], SPECTRUM_PROTOCOL_FILES=d["spectrum_protocols"])
+    single.update(DYE=d["dye"], DYE_STOCK_VIAL=d["stock_vial"], DYE_STOCK_UM=float(d["stock_uM"]), DYES=None)
     (folder / "config.yaml").write_text(yaml.safe_dump(single, sort_keys=False), encoding="utf-8")
     return folder
 
 
-def _analyze_one(folder, d, logger):
+def reads_absorbance(c, dye):
+    """True if the dye's reads include its absorbance (endpoint) read."""
+    return any(r[0] == "absorbance" for r in read_protocols(c).get(dye, []))
+
+
+def _analyze_one(c, folder, d, logger):
     """analysis/surfactant_dye_cmc_analysis.py on one single-dye folder; a failure is a warning."""
-    from workflows.surfactant_grid_ailsa import _DYE_PROTOCOLS
     from analysis.surfactant_dye_cmc_analysis import analyze
-    dye = _DYE_PROTOCOLS[d["dye"]]
-    absorbance = bool(d["absorbance_protocol"]) and "absorbance_column" in dye
+    metric = measurements.metric_column(d["dye"])
+    column, epsilon = measurements.absorbance(d["dye"]) if reads_absorbance(c, d["dye"]) else (None, None)
     try:
-        analyze(folder, dye["primary_metric"],
-                dye["absorbance_column"] if absorbance else None,
-                dye["epsilon_per_M_cm"] if absorbance else None, logger=logger)
+        analyze(folder, metric, column, epsilon, logger=logger)
     except Exception as e:
         logger.warning(f"{d['dye']} analysis failed ({type(e).__name__}: {e}); data are saved. Rerun: "
                        f"python analysis/surfactant_dye_cmc_analysis.py \"{folder}\" "
-                       f"--fluorescence {dye['primary_metric']} --absorbance {dye.get('absorbance_column')} "
-                       f"--epsilon {dye.get('epsilon_per_M_cm')}")
+                       f"--fluorescence {metric} --absorbance {column} --epsilon {epsilon}")
 
 
 def execute(config=None, show_gui=True):
@@ -1366,13 +1349,13 @@ def execute(config=None, show_gui=True):
         reads = read_protocols(c)
         wells = plan["wells"]
         for d in dye_entries(c):
-            if d["absorbance_protocol"]:
+            if reads_absorbance(c, d["dye"]):
                 continue
             if not lash_e.simulate and ((wells.matrix == "solvent") & (wells.dye == d["dye"])).any():
-                raise ValueError(f"{d['dye']}: solvent (stock-check) wells need an absorbance protocol")
-            logger.warning(f"{d['dye']}: no absorbance protocol, absorbance reads skipped")
+                raise ValueError(f"{d['dye']}: solvent (stock-check) wells need an absorbance read in READS")
+            logger.info(f"{d['dye']}: no absorbance read")
         if not lash_e.simulate:
-            for path in {path for dye_reads in reads.values() for _, path, _ in dye_reads}:
+            for path in {r[1] for dye_reads in reads.values() for r in dye_reads}:
                 if not Path(path).is_file():
                     raise FileNotFoundError(path)
         check_vials(c, plan, inventory)
@@ -1403,7 +1386,7 @@ def execute(config=None, show_gui=True):
                                      f"{len(reused)} reused")
 
         # Re-plan each batch as it runs, so a batch can use earlier results (extra_block_targets).
-        rng = np.random.default_rng(c["RANDOMIZATION_SEED"]) if c["RANDOMIZED_ORDER"] else None
+        rng = np.random.default_rng(_fixed(c, "RANDOMIZATION_SEED")) if _fixed(c, "RANDOMIZED_ORDER") else None
         read_rng = np.random.default_rng(0)
         sources, used, results = starting_sources(c, reused), set(), []
         made = [reused_frame] if not reused_frame.empty else []

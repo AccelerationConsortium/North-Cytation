@@ -1,0 +1,119 @@
+# Plate-reader measurements: which Gen5 protocol gives which read, and per-dye facts.
+# Read by workflows/helpers/measurements.py. Used so far by surfactant_dye_cmc only
+# (the other workflows still name their protocol files themselves).
+#
+# Rules
+# - A protocol whose wavelengths, gain or resolution change gets a NEW entry and a new
+#   file name; the old entry stays, so older data can still be traced to how it was read.
+# - Do not edit an entry other runs use; add a new one.
+# - channels: the column names the reader returns for that protocol (checked at each read).
+#   The real wavelengths and gain live in the .prt file.
+#
+# protocols.<name>:
+#   file      Gen5 file in the folder below; {plate} = 96 / 48 / 24 from the plate type
+#   kind      intensity | absorbance | fluorescence_spectrum | absorbance_spectrum
+#   scope     dye (read on that dye's wells) | plate (read on every well)
+#   plates    plate sizes the file exists for
+#   channels  reader columns (endpoint reads only)
+#   added     when the entry was made; note: anything worth knowing
+
+folder: 'C:\Protocols'
+
+protocols:
+  pyrene_intensity:
+    file: "CMC_Fluorescence_{plate}.prt"
+    kind: intensity
+    scope: dye
+    plates: [96, 48, 24]
+    channels: ["334_373", "334_384"]
+    added: "2026-11-30"
+    note: "ex 334, em 373 (I1) and 384 (I3)"
+  coumarin6_intensity:
+    file: "Coumarin_{plate}.prt"
+    kind: intensity
+    scope: dye
+    plates: [96, 48, 24]
+    channels: ["470_510"]
+    added: "2026-11-30"
+    note: "read 485/530 under the same file name before 2026-11-23"
+  nilered_intensity:
+    file: "NileRed_{plate}.prt"
+    kind: intensity
+    scope: dye
+    plates: [96, 48, 24]
+    channels: ["550_648"]
+    added: "2026-11-30"
+  coumarin6_absorbance:
+    file: "Coumarin_Abs_96.prt"
+    kind: absorbance
+    scope: dye
+    plates: [96]
+    channels: ["460", "750"]
+    added: "2026-11-30"
+    note: "dye peak + 750 nm baseline"
+  turbidity:
+    file: "CMC_Absorbance_{plate}.prt"
+    kind: absorbance
+    scope: plate
+    plates: [96, 48, 24]
+    channels: ["600"]
+    added: "2026-11-30"
+  coumarin6_fl_spectrum_10nm:
+    file: "Coumarin_FluorSpectrum_96.prt"
+    kind: fluorescence_spectrum
+    scope: dye
+    plates: [96]
+    added: "2026-11-30"
+    note: "emission 490-700 nm, 10 nm steps"
+  coumarin6_abs_spectrum_5nm:
+    file: "Coumarin_AbsSpectrum_96.prt"
+    kind: absorbance_spectrum
+    scope: dye
+    plates: [96]
+    added: "2026-11-30"
+    note: "400-750 nm, 5 nm steps"
+  coumarin6_fl_spectrum_hires:
+    file: "Coumarin_FluorSpectrum_HiRes_96.prt"
+    kind: fluorescence_spectrum
+    scope: dye
+    plates: [96]
+    added: "2026-11-30"
+    note: "to be made in Gen5 (higher resolution); name may change"
+  pyrene_fl_spectrum_hires:
+    file: "Pyrene_FluorSpectrum_HiRes_96.prt"
+    kind: fluorescence_spectrum
+    scope: dye
+    plates: [96]
+    added: "2026-11-30"
+    note: "to be made in Gen5 (higher resolution); name may change"
+  nilered_fl_spectrum_hires:
+    file: "NileRed_FluorSpectrum_HiRes_96.prt"
+    kind: fluorescence_spectrum
+    scope: dye
+    plates: [96]
+    added: "2026-11-30"
+    note: "to be made in Gen5 (higher resolution); name may change"
+
+# dyes.<name>:
+#   reads     the protocol for each kind of read (a workflow's READS names kinds)
+#   metric    what the CMC fit uses: intensity (first intensity channel) or ratio (first / second)
+#   epsilon   molar absorptivity at the absorbance peak, with the solvent it was measured in
+dyes:
+  coumarin-6:
+    reads:
+      intensity: coumarin6_intensity
+      absorbance: coumarin6_absorbance
+      fluorescence_spectrum: coumarin6_fl_spectrum_hires
+      absorbance_spectrum: coumarin6_abs_spectrum_5nm
+    metric: intensity
+    epsilon: {per_M_cm: 54000, nm: 460, solvent: ethanol, source: "PhotochemCAD (459 nm)"}
+  pyrene:
+    reads:
+      intensity: pyrene_intensity
+      fluorescence_spectrum: pyrene_fl_spectrum_hires
+    metric: ratio
+  nile-red:
+    reads:
+      intensity: nilered_intensity
+      fluorescence_spectrum: nilered_fl_spectrum_hires
+    metric: intensity

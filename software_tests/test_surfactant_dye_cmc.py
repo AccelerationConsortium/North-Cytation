@@ -65,10 +65,13 @@ class SurfactantDyeCmcPlanTests(unittest.TestCase):
         layout = plate_layout("48 WELL PLATE")
         self.assertEqual((layout["wells"], layout["columns"]), (48, 8))
         b = block(surfactant_mM=[1.0], dye_uM=[1.0])
+        # intensity only: the absorbance and spectrum protocols exist for 96-well plates only
         wells = build_plan(config(BLOCKS=[b], BATCH_SCHEDULES_MIN=[[0]], WELLPLATE_TYPE="48 WELL PLATE",
-                                  RANDOMIZED_ORDER=False, **NO_PAUSE))["wells"]
+                                  READS=["intensity"], RANDOMIZED_ORDER=False, **NO_PAUSE))["wells"]
         self.assertEqual(wells.well_position.iloc[0], "A1")
         with self.assertRaisesRegex(ValueError, "free on the plate"):
+            build_plan(config(WELLPLATE_TYPE="48 WELL PLATE", READS=["intensity"]))
+        with self.assertRaisesRegex(ValueError, "no 48 WELL PLATE version"):
             build_plan(config(WELLPLATE_TYPE="48 WELL PLATE"))
 
     def test_sequential_wells_without_randomization(self):
@@ -79,7 +82,7 @@ class SurfactantDyeCmcPlanTests(unittest.TestCase):
     def test_default_surfactant_wells_meet_preferred_minimum(self):
         wells = build_plan(config())["wells"]
         used = wells.loc[wells.surfactant_ul > 0, "surfactant_ul"]
-        self.assertGreaterEqual(used.min(), BASE["SURFACTANT_PREFERRED_MIN_UL"] - 1e-9)
+        self.assertGreaterEqual(used.min(), workflow.SURFACTANT_PREFERRED_MIN_UL - 1e-9)
 
     def test_extra_block_targets_feed_a_later_batch(self):
         original = workflow.extra_block_targets
@@ -341,7 +344,7 @@ class SurfactantDyeCmcPlanTests(unittest.TestCase):
         workflow.ensure_volume(lash, c, c["SURFACTANT_STOCK_VIAL"], 1.0, table)
         # Vial 1 gives down to its reserve, vial 2 the rest of the fill.
         self.assertEqual(calls, [("SDS_refill_1", 0.5), ("SDS_refill_2", 3.0)])  # 1 mL reserve
-        self.assertAlmostEqual(volumes[c["SURFACTANT_STOCK_VIAL"]], c["STOCK_REFILL_TO_ML"])
+        self.assertAlmostEqual(volumes[c["SURFACTANT_STOCK_VIAL"]], workflow.STOCK_REFILL_TO_ML)
 
     def test_check_counts_every_refill_vial(self):
         c = config(SURFACTANT_REFILL_VIAL=["SDS_refill_1", "SDS_refill_2"])

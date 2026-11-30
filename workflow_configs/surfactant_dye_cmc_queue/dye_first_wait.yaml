@@ -1,7 +1,6 @@
 SIMULATE: true
 INPUT_VIAL_STATUS_FILE: status/surfactant_dye_cmc_queue_vials.csv
 WELLPLATE_TYPE: 96 WELL PLATE
-PLATE_KIND: fluorescence
 SURFACTANT: SDS
 SURFACTANT_STOCK_VIAL: SDS_stock
 SURFACTANT_REFILL_VIAL: [SDS_refill_1, SDS_refill_2]
@@ -13,24 +12,10 @@ DYE_STOCK_UM: 918.0
 DYE_SOLVENT: ethanol
 DYE_SOLVENT_VIAL: ethanol
 SOLVENT_REFILL_VIAL: ethanol_refill
-STOCK_REFILL_TO_ML: 7.5
-STOCK_REFILL_BELOW_ML: 4.0
 WATER_VIAL: water
-WATER_RESERVOIR: 1
-WATER_VIAL_FILL_ML: 7.5
 TOTAL_VOLUME_UL: 200.0
 DYE_VOLUME_UL: 25.0
 DYE_SOLVENT_EVAPORATES: true
-WELL_MIN_UL: 5.0
-WELL_MAX_UL: 195.0
-SURFACTANT_PREFERRED_MIN_UL: 75.0
-SUBSTOCK_MIN_TRANSFER_UL: 200.0
-SURFACTANT_SUBSTOCK_ML: 6.0
-SURFACTANT_SUBSTOCK_REFILL_ML: 4.0
-DYE_SUBSTOCK_ML: 5.0
-DYE_SUBSTOCK_REFILL_ML: 2.0
-STOCK_RESERVE_ML: 1.0
-SUBSTOCK_MAX_AGE_HOURS: 72.0
 BLOCKS:
 - name: stock_check
   batch: 1
@@ -54,13 +39,6 @@ BLOCKS:
   skip: [[0.0, 1.0], [7.5, 1.0], [8.0, 1.0], [8.5, 1.0], [9.0, 1.0], [10.0, 1.0], [12.0, 1.0],
          [7.5, 0.0], [8.0, 0.0], [8.5, 0.0], [9.0, 0.0], [10.0, 0.0], [12.0, 0.0]]
 BATCH_SCHEDULES_MIN: [[0], [0, 60, 120, 240, 480, 720, 960]]
-FLUORESCENCE_PROTOCOL_FILE: null
-ABSORBANCE_PROTOCOL_FILE: C:\Protocols\Coumarin_Abs_96.prt
-SPECTRUM_PROTOCOL_FILES:
-- C:\Protocols\Coumarin_FluorSpectrum_96.prt
-- C:\Protocols\Coumarin_AbsSpectrum_96.prt
+READS: [intensity, absorbance, coumarin6_fl_spectrum_10nm, coumarin6_abs_spectrum_5nm]
 DISPENSE_ORDER: [dye, water, surfactant, solvent]
 DISPENSE_PAUSES: [{batch: 2, after: dye, minutes: 60}]
-RANDOMIZED_ORDER: true
-RANDOMIZATION_SEED: 42
-VORTEX_SECONDS: 5
