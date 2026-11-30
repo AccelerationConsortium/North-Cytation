@@ -1,21 +1,26 @@
+# SDS CMC with coumarin-6: stock check, CMC series, dye x SDS grid
 SIMULATE: true
 INPUT_VIAL_STATUS_FILE: status/surfactant_dye_cmc_queue_vials.csv
 WELLPLATE_TYPE: 96 WELL PLATE
+
+# Surfactant (stock concentration comes from status/stocks.csv)
 SURFACTANT: SDS
 SURFACTANT_STOCK_VIAL: SDS_stock
 SURFACTANT_REFILL_VIAL: [SDS_refill_1, SDS_refill_2]
-SURFACTANT_STOCK_MM: 50.0
-SURFACTANT_CMC_MM: 8.6
-DYE: coumarin-6
-DYE_STOCK_VIAL: coumarin6_stock
-DYE_STOCK_UM: 918.0
+SURFACTANT_CMC_MM: 8.6          # guess; levels can be set from it
+
+# Dyes (stock concentrations come from status/stocks.csv)
+DYES:
+- {dye: coumarin-6, stock_vial: coumarin6_stock}
 DYE_SOLVENT: ethanol
 DYE_SOLVENT_VIAL: ethanol
 SOLVENT_REFILL_VIAL: ethanol_refill
+DYE_SOLVENT_EVAPORATES: true
+
+# Wells
 WATER_VIAL: water
 TOTAL_VOLUME_UL: 200.0
 DYE_VOLUME_UL: 25.0
-DYE_SOLVENT_EVAPORATES: true
 BLOCKS:
 - name: stock_check
   batch: 1
@@ -38,7 +43,9 @@ BLOCKS:
   # 1 uM: all in the cmc block. 0 uM: one blank, at 0 mM SDS.
   skip: [[0.0, 1.0], [7.5, 1.0], [8.0, 1.0], [8.5, 1.0], [9.0, 1.0], [10.0, 1.0], [12.0, 1.0],
          [7.5, 0.0], [8.0, 0.0], [8.5, 0.0], [9.0, 0.0], [10.0, 0.0], [12.0, 0.0]]
-BATCH_SCHEDULES_MIN: [[0], [0, 60, 120, 240, 480, 720, 960]]
+
+# Reads and timing
 READS: [intensity, absorbance, coumarin6_fl_spectrum_10nm, coumarin6_abs_spectrum_5nm]
+BATCH_SCHEDULES_MIN: [[0], [0, 60, 120, 240, 480, 720, 960]]
 DISPENSE_ORDER: [dye, water, surfactant, solvent]
 DISPENSE_PAUSES: [{batch: 2, after: dye, minutes: 60}]

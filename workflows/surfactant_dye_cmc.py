@@ -66,19 +66,16 @@ INPUT_VIAL_STATUS_FILE = "status/surfactant_dye_cmc_vials.csv"
 WELLPLATE_TYPE = "96 WELL PLATE"
 PLATE_KIND = "fluorescence"        # fluorescence = black PS, clear bottom; clear = clear PS. Recorded only
 
-# Liquids and stocks. Stock concentrations will come from status/stocks.csv once
-# it exists; until then they are set here.
+# Liquids and stocks. Stock concentrations come from status/stocks.csv, by the stock_id of
+# each stock vial in INPUT_VIAL_STATUS_FILE (a config may still give SURFACTANT_STOCK_MM, or
+# stock_uM for a dye, to override).
 SURFACTANT = "SDS"                  # liquids.yaml name; also the substock name prefix
 SURFACTANT_STOCK_VIAL = "SDS_stock"
 SURFACTANT_REFILL_VIAL = "SDS_refill"  # same stock; tops up SURFACTANT_STOCK_VIAL (one vial or a list, used in order)
-SURFACTANT_STOCK_MM = 50.0
 SURFACTANT_CMC_MM = 8.6
-DYE = "coumarin-6"                  # a dye in robot_state/measurements.yaml
-DYE_STOCK_VIAL = "coumarin6_stock"
-DYE_STOCK_UM = 300.0                # coumarin-6 in ethanol (most that dissolves); the stock check measures it
-# Several dyes on one plate (None = the single DYE above). One entry per dye, all in
-# DYE_SOLVENT: {dye, stock_vial, stock_uM (null = from stocks.csv)}.
-DYES = None
+# Dyes, all in DYE_SOLVENT: one entry per dye ({dye, stock_vial}); dyes are named as in
+# robot_state/measurements.yaml. Several dyes share one plate.
+DYES = [{"dye": "coumarin-6", "stock_vial": "coumarin6_stock"}]
 DYE_SOLVENT = "ethanol"             # liquids.yaml name
 DYE_SOLVENT_VIAL = "ethanol"
 SOLVENT_REFILL_VIAL = "ethanol_refill"  # pure solvent in a large vial; tops up DYE_SOLVENT_VIAL
@@ -149,9 +146,8 @@ VORTEX_SECONDS = 5
 
 _CONFIG_KEYS = [
     "SIMULATE", "INPUT_VIAL_STATUS_FILE", "WELLPLATE_TYPE",
-    "SURFACTANT", "SURFACTANT_STOCK_VIAL", "SURFACTANT_REFILL_VIAL", "SURFACTANT_STOCK_MM",
-    "SURFACTANT_CMC_MM",
-    "DYE", "DYE_STOCK_VIAL", "DYE_STOCK_UM", "DYES", "DYE_SOLVENT", "DYE_SOLVENT_VIAL", "SOLVENT_REFILL_VIAL",
+    "SURFACTANT", "SURFACTANT_STOCK_VIAL", "SURFACTANT_REFILL_VIAL", "SURFACTANT_CMC_MM",
+    "DYES", "DYE_SOLVENT", "DYE_SOLVENT_VIAL", "SOLVENT_REFILL_VIAL",
     "WATER_VIAL",
     "TOTAL_VOLUME_UL", "DYE_VOLUME_UL", "DYE_SOLVENT_EVAPORATES",
     "BLOCKS", "BATCH_SCHEDULES_MIN", "READS",
@@ -170,28 +166,17 @@ _CONFIG_DOCS = {
                    "unit": None, "affects": ["liquids"], "ask": True},
     "SURFACTANT_STOCK_VIAL": {"description": "Vial holding the surfactant stock.", "unit": None,
                               "affects": ["vials"]},
-    "SURFACTANT_STOCK_MM": {"description": "Surfactant stock concentration; null = from status/stocks.csv "
-                                           "by the stock vial's stock_id (any units).", "unit": "mM",
-                            "affects": ["vials", "liquids"],
-                            "effect": "weaker stock -> larger well volumes; error if the top level needs more than WELL_MAX_UL"},
     "SURFACTANT_REFILL_VIAL": {"description": "Vial(s) of the same surfactant stock that top up SURFACTANT_STOCK_VIAL: one name or a list, used in order (e.g. two closed 8 mL vials).",
                                "unit": None, "affects": ["vials", "liquids"]},
     "SURFACTANT_CMC_MM": {"description": "Expected CMC (a guess is fine); surfactant_x_cmc and "
                                          "surfactant_around_cmc levels are set from it.",
                           "unit": "mM", "affects": ["liquids"], "ask": True},
-    "DYE": {"description": "Dye (robot_state/measurements.yaml); selects its protocols.", "unit": None,
-            "choices": ["pyrene", "coumarin-6", "nile-red"], "affects": [], "shares": "dye"},
-    "DYE_STOCK_VIAL": {"description": "Vial holding the concentrated dye stock (in DYE_SOLVENT).",
-                       "unit": None, "affects": ["vials"]},
-    "DYE_STOCK_UM": {"description": "Dye stock concentration (nominal; the stock check measures it); "
-                                    "null = from status/stocks.csv by the stock vial's stock_id.",
-                     "unit": "uM", "affects": ["vials", "liquids"]},
-    "DYES": {"description": "Several dyes on one plate (null = the single DYE): list of {dye, stock_vial, "
-                            "stock_uM (null = from stocks.csv)}. Every block is made once per dye; each "
-                            "dye's wells are read with its own protocols (READS). All in DYE_SOLVENT; "
-                            "substocks are <dye>_sub_<n> (e.g. coumarin6_sub_1). Replaces DYE, DYE_STOCK_VIAL "
-                            "and DYE_STOCK_UM.",
-             "unit": None, "affects": ["vials", "liquids", "duration"],
+    "DYES": {"description": "The dyes, one entry each: {dye, stock_vial}; dye names as in "
+                            "robot_state/measurements.yaml (pyrene, coumarin-6, nile-red). Stock concentrations "
+                            "come from status/stocks.csv. Every block is made once per dye on the same plate; "
+                            "each dye's wells are read with its own protocols (READS). All in DYE_SOLVENT. "
+                            "Substocks: dye_sub_<n> for one dye, <dye>_sub_<n> (e.g. coumarin6_sub_1) for several.",
+             "unit": None, "affects": ["vials", "liquids", "duration"], "shares": "dye",
              "effect": "wells = wells per dye x number of dyes; one plate trip per dye at every read"},
     "DYE_SOLVENT": {"description": "Dye solvent liquid name (liquids.yaml).", "unit": None,
                     "affects": ["liquids"]},
@@ -287,13 +272,13 @@ def _slug(dye):
 
 
 def dye_entries(c):
-    """One dict per dye: dye, stock_vial, stock_uM, prefix (substock names).
-    A single-DYE config gives one entry."""
-    if not c.get("DYES"):
-        return [dict(dye=c["DYE"], stock_vial=c["DYE_STOCK_VIAL"], stock_uM=c["DYE_STOCK_UM"], prefix="dye_sub")]
+    """One dict per DYES entry: dye, stock_vial, stock_uM, prefix (substock names:
+    dye_sub for a single dye, as before; <dye>_sub when there are several)."""
+    dyes = c["DYES"]
+    single = len(dyes) == 1
     return [dict(dye=d.get("dye"), stock_vial=d.get("stock_vial"), stock_uM=d.get("stock_uM"),
-                 prefix=f"{_slug(d.get('dye'))}_sub")
-            for d in c["DYES"]]
+                 prefix="dye_sub" if single else f"{_slug(d.get('dye'))}_sub")
+            for d in dyes]
 
 
 def _dye_entry(c, dye):
@@ -301,21 +286,19 @@ def _dye_entry(c, dye):
 
 
 def resolve_stocks(c):
-    """Copy of the config with null stock concentrations filled from status/stocks.csv
-    (by each stock vial's stock_id in INPUT_VIAL_STATUS_FILE)."""
+    """Copy of the config with stock concentrations from status/stocks.csv (by each stock
+    vial's stock_id in INPUT_VIAL_STATUS_FILE), unless the config gives them."""
     from workflows.helpers.stock_units import stock_concentration
     c = dict(c)
     vial_file = Path(c["INPUT_VIAL_STATUS_FILE"])
     vial_file = vial_file if vial_file.is_absolute() else _ROOT / vial_file
     if c.get("SURFACTANT_STOCK_MM") is None:
         c["SURFACTANT_STOCK_MM"] = stock_concentration(vial_file, c["SURFACTANT_STOCK_VIAL"], "mM")
-    if c.get("DYES"):
-        c["DYES"] = [dict(d) for d in c["DYES"]]
+    if isinstance(c.get("DYES"), list):
+        c["DYES"] = [dict(d) if isinstance(d, dict) else d for d in c["DYES"]]
         for d in c["DYES"]:
-            if d.get("stock_uM") is None and d.get("stock_vial"):
+            if isinstance(d, dict) and d.get("stock_uM") is None and d.get("stock_vial"):
                 d["stock_uM"] = stock_concentration(vial_file, d["stock_vial"], "uM")
-    elif c.get("DYE_STOCK_UM") is None:
-        c["DYE_STOCK_UM"] = stock_concentration(vial_file, c["DYE_STOCK_VIAL"], "uM")
     return c
 
 
@@ -453,13 +436,12 @@ def validate_pauses(c):
 def validate_dyes(c):
     """Each dye: known in measurements.yaml, its own stock vial and a positive stock
     concentration; READS resolve to protocols that exist for this plate size."""
-    if c.get("DYES") is not None:
-        if not isinstance(c["DYES"], list) or not c["DYES"] or not all(isinstance(d, dict) for d in c["DYES"]):
-            raise ValueError("DYES must be a non-empty list of {dye, stock_vial, stock_uM} or null")
-        for d in c["DYES"]:
-            if set(d) - {"dye", "stock_vial", "stock_uM"}:
-                raise ValueError(f"DYES entry {d.get('dye')!r}: unknown keys "
-                                 f"{sorted(set(d) - {'dye', 'stock_vial', 'stock_uM'})} (protocols now come from READS)")
+    if not isinstance(c.get("DYES"), list) or not c["DYES"] or not all(isinstance(d, dict) for d in c["DYES"]):
+        raise ValueError("DYES must be a non-empty list of {dye, stock_vial}")
+    allowed = {"dye", "stock_vial", "stock_uM"}
+    for d in c["DYES"]:
+        if set(d) - allowed:
+            raise ValueError(f"DYES entry {d.get('dye')!r}: unknown keys {sorted(set(d) - allowed)}")
     reads = c["READS"]
     if not isinstance(reads, list) or not reads or not all(isinstance(r, str) and r for r in reads) \
             or len(set(reads)) != len(reads):
@@ -1265,6 +1247,14 @@ def run_analysis(c, output_dir, started, simulate, logger):
             logger.warning(f"Could not save environment data before the analysis ({type(e).__name__}: {e})")
     entries = dye_entries(c)
     if len(entries) == 1:
+        try:  # the analysis reads the dye and its stock from config.yaml
+            import yaml
+            path = output_dir / "config.yaml"
+            saved = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
+            saved.update(analysis_settings(c, entries[0]))
+            path.write_text(yaml.safe_dump(saved, sort_keys=False), encoding="utf-8")
+        except Exception as e:
+            logger.warning(f"Could not add the dye to config.yaml for the analysis ({type(e).__name__}: {e})")
         _analyze_one(c, output_dir, entries[0], logger)
         return
     # Several dyes: each gets its own folder (by_dye/<dye>) holding only its wells, analysed on its own.
@@ -1292,9 +1282,15 @@ def split_by_dye(c, output_dir, d):
     if env.is_dir():
         shutil.copytree(env, folder / "environmental_metadata", dirs_exist_ok=True)
     single = {k: (v.item() if hasattr(v, "item") else v) for k, v in c.items() if k in _CONFIG_KEYS}
-    single.update(DYE=d["dye"], DYE_STOCK_VIAL=d["stock_vial"], DYE_STOCK_UM=float(d["stock_uM"]), DYES=None)
+    single.update(analysis_settings(c, d), DYES=[{"dye": d["dye"], "stock_vial": d["stock_vial"]}])
     (folder / "config.yaml").write_text(yaml.safe_dump(single, sort_keys=False), encoding="utf-8")
     return folder
+
+
+def analysis_settings(c, d):
+    """Settings the analysis reads for one dye (it predates DYES): the dye, its stock and the surfactant stock."""
+    return dict(DYE=d["dye"], DYE_STOCK_VIAL=d["stock_vial"], DYE_STOCK_UM=float(d["stock_uM"]),
+                SURFACTANT_STOCK_MM=float(c["SURFACTANT_STOCK_MM"]))
 
 
 def reads_absorbance(c, dye):
