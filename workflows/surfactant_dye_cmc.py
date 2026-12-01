@@ -14,8 +14,9 @@ Steps:
    from the BLOCKS config. Each block is a grid (every surfactant level x every
    dye level, some pairs skipped) in water or in pure dye solvent; a CMC series is
    a grid with one dye level, a stock check a solvent grid with surfactant 0.
-   extra_block_targets() is the hook for blocks planned from earlier results
-   (adaptive runs); empty now.
+   extra_block_targets() plans blocks from earlier results: a surfactant_from_round
+   block (adaptive CMC search) takes its levels from recommenders/cmc_window.py, fed
+   with the first read of an earlier block (docs/plans/adaptive_cmc_recommender.md).
 2. Plan: workflows/helpers/well_plan.py picks a source and volume for every
    component of every well and the fewest substocks needed. Water wells all get
    DYE_VOLUME_UL of dye solution, so the solvent fraction is the same everywhere.
@@ -57,7 +58,7 @@ import numpy as np
 import pandas as pd
 
 from workflows.helpers import measurements
-from workflows.helpers.well_plan import after_batch, plan_wells, stock_sources, top_up
+from workflows.helpers.well_plan import after_batch, plan_wells, refill_level, stock_sources, top_up
 
 _WORKFLOW_NAME = Path(__file__).stem
 
@@ -169,7 +170,8 @@ _CONFIG_DOCS = {
     "SURFACTANT_REFILL_VIAL": {"description": "Vial(s) of the same surfactant stock that top up SURFACTANT_STOCK_VIAL: one name or a list, used in order (e.g. two closed 8 mL vials).",
                                "unit": None, "affects": ["vials", "liquids"]},
     "SURFACTANT_CMC_MM": {"description": "Expected CMC (a guess is fine); surfactant_x_cmc and "
-                                         "surfactant_around_cmc levels are set from it.",
+                                         "surfactant_around_cmc levels are set from it. Null when no "
+                                         "block uses it (adaptive runs without a guess).",
                           "unit": "mM", "affects": ["liquids"], "ask": True},
     "DYES": {"description": "The dyes, one entry each: {dye, stock_vial}; dye names as in "
                             "robot_state/measurements.yaml (pyrene, coumarin-6, nile-red). Stock concentrations "
@@ -198,10 +200,16 @@ _CONFIG_DOCS = {
                       "effect": "one dye substock per dye level, at dye x TOTAL/DYE_VOLUME"},
     "BLOCKS": {"description": "Plate contents: list of blocks, each a grid of surfactant x dye levels "
                               "(name, batch, matrix water/solvent, replicates, one of surfactant_mM, "
-                              "surfactant_x_cmc or surfactant_around_cmc, dye_uM, optional skip pairs). "
+                              "surfactant_x_cmc, surfactant_around_cmc, surfactant_from_top or "
+                              "surfactant_from_round, dye_uM, optional skip pairs, optional dyes list). "
                               "Final well concentrations. surfactant_around_cmc = {levels, low_x (0.5), "
                               "high_x (3), focus (2), zero (true)}: levels from low_x to high_x times "
-                              "SURFACTANT_CMC_MM, packed near the CMC (higher focus = tighter), plus 0 if zero.",
+                              "SURFACTANT_CMC_MM, packed near the CMC (higher focus = tighter), plus 0 if zero. "
+                              "surfactant_from_top = {levels, decades (5), zero (false), guess (false)}: "
+                              "log-spaced from the highest reachable concentration down 10^decades (levels 1 = "
+                              "the top only). surfactant_from_round = {block, levels, zero (true)}: levels "
+                              "recommended from that earlier block's first read (adaptive CMC search, "
+                              "recommenders/cmc_window.py). dyes: make the block only with these dyes.",
                "unit": None, "affects": ["liquids", "vials", "tips", "duration"],
                "effect": "wells per block = (surfactant levels x dye levels - skipped) x replicates"},
     "BATCH_SCHEDULES_MIN": {"description": "Read times per batch (minutes after it is dispensed), one list per batch.",
@@ -226,13 +234,23 @@ _PRODUCT_VIALS = ["*_sub_[0-9]*"]
 _WELLPLATES_FILE = Path(__file__).resolve().parents[1] / "robot_state" / "wellplates.yaml"
 # Wells per row for each standard plate size (same layout as biotek_new.well_index_to_label).
 _COLUMNS_BY_WELLS = {96: 12, 48: 8, 24: 6}
-_SURFACTANT_LEVEL_KEYS = ("surfactant_mM", "surfactant_x_cmc", "surfactant_around_cmc")
-_BLOCK_KEYS = {"name", "batch", "matrix", "replicates", *_SURFACTANT_LEVEL_KEYS, "dye_uM", "skip"}
+_SURFACTANT_LEVEL_KEYS = ("surfactant_mM", "surfactant_x_cmc", "surfactant_around_cmc",
+                          "surfactant_from_top", "surfactant_from_round")
+_BLOCK_KEYS = {"name", "batch", "matrix", "replicates", *_SURFACTANT_LEVEL_KEYS, "dye_uM", "skip", "dyes"}
 _AROUND_CMC_DEFAULTS = dict(low_x=0.5, high_x=3.0, focus=2.0, zero=True)
+# surfactant_from_top: log-spaced from the top reachable concentration down `decades`
+# (guess: centre on SURFACTANT_CMC_MM instead, see cmc_window.round1_levels).
+_FROM_TOP_DEFAULTS = dict(decades=5.0, zero=False, guess=False)
+# surfactant_from_round: levels from cmc_window.recommend on `block`'s first read.
+_FROM_ROUND_DEFAULTS = dict(zero=True)
 _OTHER_DYE = "other_dye"  # planner component for other dyes' sources while one dye is planned
 # Fixed settings (not in the config; set at the top of this file). A config that still has
 # one keeps its own value.
-_FIXED = ("STOCK_REFILL_TO_ML", "STOCK_REFILL_BELOW_ML", "WATER_VIAL_FILL_ML", "WATER_RESERVOIR", "SUBSTOCK_MIN_TRANSFER_UL", "SURFACTANT_SUBSTOCK_ML", "SURFACTANT_SUBSTOCK_REFILL_ML", "DYE_SUBSTOCK_ML", "DYE_SUBSTOCK_REFILL_ML", "STOCK_RESERVE_ML", "SUBSTOCK_MAX_AGE_HOURS", "VORTEX_SECONDS", "RANDOMIZED_ORDER", "RANDOMIZATION_SEED", "PLATE_KIND")
+_FIXED = ("SURFACTANT_PREFERRED_MIN_UL", "STOCK_REFILL_TO_ML", "STOCK_REFILL_BELOW_ML", "WATER_VIAL_FILL_ML", "WATER_RESERVOIR", "SUBSTOCK_MIN_TRANSFER_UL", "SURFACTANT_SUBSTOCK_ML", "SURFACTANT_SUBSTOCK_REFILL_ML", "DYE_SUBSTOCK_ML", "DYE_SUBSTOCK_REFILL_ML", "STOCK_RESERVE_ML", "SUBSTOCK_MAX_AGE_HOURS", "VORTEX_SECONDS", "RANDOMIZED_ORDER", "RANDOMIZATION_SEED", "PLATE_KIND")
+
+
+# The scheduler keeps these when a config gives them (workflow_config_manager).
+_OPTIONAL_CONFIG_KEYS = _FIXED
 
 
 def _fixed(c, key):
@@ -313,13 +331,37 @@ def cmc_levels(cmc, levels, low_x=0.5, high_x=3.0, focus=2.0, zero=True):
     return ([0.0] if zero else []) + values
 
 
+def top_surfactant_mM(c):
+    """Highest surfactant concentration a well can reach: the largest surfactant transfer
+    (WELL_MAX_UL, within the aqueous volume) of the stock, over TOTAL_VOLUME_UL."""
+    aqueous = c["TOTAL_VOLUME_UL"] - (0.0 if c["DYE_SOLVENT_EVAPORATES"] else c["DYE_VOLUME_UL"])
+    return float(c["SURFACTANT_STOCK_MM"]) * min(WELL_MAX_UL, aqueous) / c["TOTAL_VOLUME_UL"]
+
+
 def block_surfactant_mM(c, b):
-    """A block's surfactant levels in mM."""
+    """A block's surfactant levels in mM (None for surfactant_from_round: set from results)."""
     if "surfactant_mM" in b:
         return [float(v) for v in b["surfactant_mM"]]
     if "surfactant_x_cmc" in b:
         return [float(v) * c["SURFACTANT_CMC_MM"] for v in b["surfactant_x_cmc"]]
+    if "surfactant_from_top" in b:
+        from recommenders.cmc_window import round1_levels
+        spec = {**_FROM_TOP_DEFAULTS, **b["surfactant_from_top"]}
+        top = top_surfactant_mM(c)
+        if spec["levels"] == 1:
+            levels = [top]
+        else:
+            levels = round1_levels(top, spec["levels"], spec["decades"],
+                                   guess=c["SURFACTANT_CMC_MM"] if spec["guess"] else None)
+        return ([0.0] if spec["zero"] else []) + levels
+    if "surfactant_from_round" in b:
+        return None
     return cmc_levels(c["SURFACTANT_CMC_MM"], **{**_AROUND_CMC_DEFAULTS, **b["surfactant_around_cmc"]})
+
+
+def block_dyes(c, b):
+    """The dyes a block is made with: its `dyes` list, else every dye in DYES."""
+    return list(b["dyes"]) if "dyes" in b else [d["dye"] for d in dye_entries(c)]
 
 
 def planning_rules(c, dye=None):
@@ -329,7 +371,7 @@ def planning_rules(c, dye=None):
         total_ul=c["TOTAL_VOLUME_UL"], dye_ul=c["DYE_VOLUME_UL"],
         dye_solvent_evaporates=c["DYE_SOLVENT_EVAPORATES"],
         well_min_ul=WELL_MIN_UL, well_max_ul=WELL_MAX_UL,
-        preferred_min_ul={"surfactant": SURFACTANT_PREFERRED_MIN_UL},
+        preferred_min_ul={"surfactant": _fixed(c, "SURFACTANT_PREFERRED_MIN_UL")},
         substock_min_transfer_ul=_fixed(c, "SUBSTOCK_MIN_TRANSFER_UL"),
         stocks={"surfactant": {"vial": c["SURFACTANT_STOCK_VIAL"], "conc": c["SURFACTANT_STOCK_MM"]},
                 "dye": {"vial": d["stock_vial"], "conc": d["stock_uM"]}},
@@ -383,7 +425,33 @@ def validate_blocks(c):
                                  "(not both 1), focus >= 0 and zero true/false")
             if "skip" in b:
                 raise ValueError(f"{where}: skip cannot be used with surfactant_around_cmc")
-        surfactant = (block_surfactant_mM(c, b) if "surfactant_around_cmc" in b
+        if "dyes" in b:
+            known = [d["dye"] for d in dye_entries(c)]
+            if not isinstance(b["dyes"], list) or not b["dyes"] or len(set(b["dyes"])) != len(b["dyes"]) \
+                    or any(d not in known for d in b["dyes"]):
+                raise ValueError(f"{where}: dyes must be a list of different dyes from DYES ({', '.join(known)})")
+        if "surfactant_from_top" in b:
+            spec = b["surfactant_from_top"]
+            if not isinstance(spec, dict) or "levels" not in spec or set(spec) - {"levels", *_FROM_TOP_DEFAULTS}:
+                raise ValueError(f"{where}: surfactant_from_top takes levels, {', '.join(_FROM_TOP_DEFAULTS)}")
+            spec = {**_FROM_TOP_DEFAULTS, **spec}
+            if type(spec["levels"]) is not int or spec["levels"] < 1 \
+                    or not isinstance(spec["decades"], (int, float)) or spec["decades"] <= 0 \
+                    or not isinstance(spec["zero"], bool) or not isinstance(spec["guess"], bool):
+                raise ValueError(f"{where}: surfactant_from_top needs integer levels >= 1, decades > 0, "
+                                 "zero and guess true/false")
+            if spec["guess"] and not _positive(c.get("SURFACTANT_CMC_MM")):
+                raise ValueError(f"{where}: guess: true needs SURFACTANT_CMC_MM")
+            if "skip" in b:
+                raise ValueError(f"{where}: skip cannot be used with surfactant_from_top")
+        if "surfactant_from_round" in b:
+            validate_from_round(c, b, where)
+            levels = b.get("dye_uM")
+            if not isinstance(levels, list) or not levels or \
+                    any(not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0 for v in levels):
+                raise ValueError(f"{where}: dye_uM levels must be a non-empty list of numbers >= 0")
+            continue
+        surfactant = (block_surfactant_mM(c, b) if ("surfactant_around_cmc" in b or "surfactant_from_top" in b)
                       else b.get("surfactant_mM", b.get("surfactant_x_cmc")))
         for key, levels in (("surfactant", surfactant), ("dye_uM", b.get("dye_uM"))):
             if not isinstance(levels, list) or not levels:
@@ -398,6 +466,34 @@ def validate_blocks(c):
         for pair in b.get("skip", []):
             if not isinstance(pair, list) or len(pair) != 2 or tuple(map(float, pair)) not in grid:
                 raise ValueError(f"{where}: skip entry {pair} is not a [surfactant, dye] pair of the block")
+
+
+def _positive(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
+
+
+def validate_from_round(c, b, where):
+    """A surfactant_from_round block: {block, levels[, zero]}; the source block is an earlier
+    batch's water block with one dye (at one dye level) whose CMC direction is known."""
+    spec = b["surfactant_from_round"]
+    if not isinstance(spec, dict) or not {"block", "levels"} <= set(spec) \
+            or set(spec) - {"block", "levels", *_FROM_ROUND_DEFAULTS}:
+        raise ValueError(f"{where}: surfactant_from_round takes block, levels, {', '.join(_FROM_ROUND_DEFAULTS)}")
+    spec = {**_FROM_ROUND_DEFAULTS, **spec}
+    if type(spec["levels"]) is not int or spec["levels"] < 2 or not isinstance(spec["zero"], bool):
+        raise ValueError(f"{where}: surfactant_from_round needs integer levels >= 2 and zero true/false")
+    if b["matrix"] != "water" or "skip" in b:
+        raise ValueError(f"{where}: surfactant_from_round blocks are water blocks without skip")
+    source = next((s for s in c["BLOCKS"] if s.get("name") == spec["block"]), None)
+    if source is None:
+        raise ValueError(f"{where}: surfactant_from_round block {spec['block']!r} is not a block")
+    if "surfactant_from_round" in source or source.get("matrix") != "water" \
+            or not isinstance(source.get("batch"), int) or source["batch"] >= b["batch"]:
+        raise ValueError(f"{where}: {spec['block']!r} must be a water block with set levels in an earlier batch")
+    dyes = block_dyes(c, source)
+    if len(dyes) != 1 or len([v for v in source.get("dye_uM", []) if v > 0]) != 1:
+        raise ValueError(f"{where}: {spec['block']!r} must use one dye (dyes: [..]) at one dye level")
+    measurements.cmc_direction(dyes[0])  # errors if the dye has none
 
 
 def validate_refill_vials(c):
@@ -472,7 +568,13 @@ def validate_config(c):
                          f"{' + DYE_VOLUME_UL' if c['DYE_SOLVENT_EVAPORATES'] else ''}), above the "
                          f"{layout['max_ul']:g} uL limit of a {c['WELLPLATE_TYPE']}")
     validate_dyes(c)
-    for key in ("SURFACTANT_STOCK_MM", "SURFACTANT_CMC_MM", "TOTAL_VOLUME_UL",
+    # The CMC guess is needed only by levels set from it (an adaptive run can leave it null).
+    if any("surfactant_x_cmc" in b or "surfactant_around_cmc" in b for b in c["BLOCKS"]) \
+            and not _positive(c.get("SURFACTANT_CMC_MM")):
+        raise ValueError("SURFACTANT_CMC_MM must be positive (blocks use surfactant_x_cmc or surfactant_around_cmc)")
+    if c.get("SURFACTANT_CMC_MM") is not None and not _positive(c["SURFACTANT_CMC_MM"]):
+        raise ValueError("SURFACTANT_CMC_MM must be positive or null")
+    for key in ("SURFACTANT_STOCK_MM", "TOTAL_VOLUME_UL", "SURFACTANT_PREFERRED_MIN_UL",
                 "DYE_VOLUME_UL", "SUBSTOCK_MIN_TRANSFER_UL",
                 "SURFACTANT_SUBSTOCK_ML", "DYE_SUBSTOCK_ML", "WATER_VIAL_FILL_ML",
                 "SURFACTANT_SUBSTOCK_REFILL_ML", "DYE_SUBSTOCK_REFILL_ML",
@@ -501,9 +603,11 @@ def validate_config(c):
 def configured_targets(c):
     """Target rows for every configured block (batch, block, replicate, matrix, concentrations)."""
     rows = []
-    for entry in dye_entries(c):  # every block once per dye
+    for entry in dye_entries(c):  # every block once per dye (or per dye in its `dyes`)
         for b in c["BLOCKS"]:
-            if "surfactant_around_cmc" in b:
+            if "surfactant_from_round" in b or entry["dye"] not in block_dyes(c, b):
+                continue  # from_round levels come from results (extra_block_targets)
+            if "surfactant_around_cmc" in b or "surfactant_from_top" in b:
                 surfactant, scale = block_surfactant_mM(c, b), 1.0
             elif "surfactant_mM" in b:
                 surfactant, scale = b["surfactant_mM"], 1.0
@@ -521,10 +625,107 @@ def configured_targets(c):
     return pd.DataFrame(rows)
 
 
+def round_recommendations(c, results=None):
+    """{block name: cmc_window.recommend() result} for every surfactant_from_round block.
+
+    Uses the source block's first read in `results`. Before that block has been read
+    (results None, or no rows for it: e.g. planning the whole run up front), the
+    provisional answer is the "nothing found" spread over the source block's range, so
+    vial checks and substock planning see a plate of the right size.
+    """
+    from recommenders.cmc_window import recommend
+    out = {}
+    for b in c["BLOCKS"]:
+        if "surfactant_from_round" not in b:
+            continue
+        spec = {**_FROM_ROUND_DEFAULTS, **b["surfactant_from_round"]}
+        source = next(s for s in c["BLOCKS"] if s["name"] == spec["block"])
+        dye = block_dyes(c, source)[0]
+        levels = [v for v in block_surfactant_mM(c, source) if v > 0]
+        top = top_surfactant_mM(c)
+        rows = None
+        if results is not None and not results.empty:
+            mine = results[(results.block == spec["block"]) & (results.dye == dye) & (results.dye_uM > 0)]
+            if not mine.empty:
+                rows = mine[mine.timepoint_min == mine.timepoint_min.min()]
+        if rows is None:
+            x = np.linspace(math.log10(min(levels)), math.log10(top), spec["levels"])
+            out[b["name"]] = dict(levels=[float(v) for v in 10 ** x], decision="provisional", fit=None,
+                                  warnings=[], source=spec["block"], dye=dye, read_min=None)
+            continue
+        column = measurements.metric_column(dye)
+        if column not in rows:
+            raise ValueError(f"Block {b['name']!r}: {spec['block']!r} results have no {column} column")
+        rec = recommend(rows.surfactant_mM.to_numpy(), rows[column].to_numpy(),
+                        measurements.cmc_direction(dye), top, spec["levels"])
+        out[b["name"]] = dict(rec, source=spec["block"], dye=dye, read_min=float(rows.timepoint_min.iloc[0]))
+    return out
+
+
 def extra_block_targets(c, batch, results):
-    """Hook for a further block (e.g. capacity), planned per batch, optionally from
-    earlier results. Return rows like configured_targets(); none yet."""
-    return pd.DataFrame()
+    """Target rows (like configured_targets()) for this batch's surfactant_from_round blocks,
+    with levels from round_recommendations()."""
+    blocks = [b for b in c["BLOCKS"] if "surfactant_from_round" in b and b["batch"] == batch]
+    if not blocks:
+        return pd.DataFrame()
+    recs = round_recommendations(c, results)
+    rows = []
+    for b in blocks:
+        spec = {**_FROM_ROUND_DEFAULTS, **b["surfactant_from_round"]}
+        levels = ([0.0] if spec["zero"] else []) + recs[b["name"]]["levels"]
+        for dye in block_dyes(c, b):
+            for s in levels:
+                for d in b["dye_uM"]:
+                    for replicate in range(1, b["replicates"] + 1):
+                        rows.append(dict(batch=b["batch"], block=b["name"], replicate=replicate,
+                                         matrix=b["matrix"], dye=dye, surfactant_mM=float(s), dye_uM=float(d)))
+    return pd.DataFrame(rows)
+
+
+def save_recommendations(c, results, output_dir, batch):
+    """round2_recommendation.yaml (+ round-1 fit plot) for this batch's from_round blocks."""
+    import yaml
+    recs = {name: r for name, r in round_recommendations(c, results).items()
+            if next(b for b in c["BLOCKS"] if b["name"] == name)["batch"] == batch}
+    if not recs:
+        return {}
+    clean = lambda v: (float(v) if isinstance(v, (np.floating, float)) else int(v) if isinstance(v, np.integer)
+                       else v)
+    saved = {name: {k: ({kk: clean(vv) for kk, vv in v.items()} if isinstance(v, dict) else
+                        [clean(x) for x in v] if isinstance(v, list) else clean(v))
+                    for k, v in r.items()} for name, r in recs.items()}
+    (output_dir / "round2_recommendation.yaml").write_text(yaml.safe_dump(saved, sort_keys=False), encoding="utf-8")
+    for name, r in recs.items():
+        try:
+            _plot_round1(c, results, r, output_dir / f"{name}_from_{r['source']}.png")
+        except Exception:
+            pass  # the plot is a convenience; the yaml is the record
+    return recs
+
+
+def _plot_round1(c, results, rec, path):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from recommenders.cmc_window import _sigmoid
+    column = measurements.metric_column(rec["dye"])
+    rows = results[(results.block == rec["source"]) & (results.dye == rec["dye"])
+                   & (results.timepoint_min == rec["read_min"]) & (results.surfactant_mM > 0)]
+    fig, ax = plt.subplots(figsize=(6, 4))
+    ax.semilogx(rows.surfactant_mM, rows[column], "o", label=f"{rec['source']} ({rec['dye']})")
+    if rec.get("fit"):
+        f = rec["fit"]
+        x = np.linspace(np.log10(rows.surfactant_mM.min()), np.log10(rows.surfactant_mM.max()), 200)
+        ax.semilogx(10 ** x, _sigmoid(x, f["lo"], f["hi"], f["x0"], f["w"]), "-", label="fit")
+    for v in rec["levels"]:
+        ax.axvline(v, color="0.7", lw=0.6)
+    ax.set_xlabel(f"{c['SURFACTANT']} (mM)")
+    ax.set_ylabel(column)
+    ax.set_title(f"Round 2: {rec['decision']} (grey lines = round-2 levels)")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
 
 
 def assign_wells(targets, used, rng, layout):
@@ -848,7 +1049,9 @@ def simulate_read(wells, label, c, rng, dye=None, channels=None):
     Shapes only, not real values: dye binding K = 2 /mM to micellised surfactant
     (smooth over 5% of the CMC), and absorbance at 5e4 /M/cm over a 0.6 cm path.
     channels: the protocol's reader columns (default: the dye's intensity or absorbance)."""
-    cmc, dye_uM = c["SURFACTANT_CMC_MM"], wells.dye_uM.to_numpy()
+    # No CMC guess (adaptive runs): put the simulated CMC 20x below the top reachable level.
+    cmc = c["SURFACTANT_CMC_MM"] if c.get("SURFACTANT_CMC_MM") else top_surfactant_mM(c) / 20.0
+    dye_uM = wells.dye_uM.to_numpy()
     scale = 0.05 * cmc
     micellar = scale * np.logaddexp(0.0, (wells.surfactant_mM.to_numpy() - cmc) / scale)
     bound = np.where(wells.matrix == "solvent", 1.0, 2.0 * micellar / (1 + 2.0 * micellar))
@@ -859,8 +1062,11 @@ def simulate_read(wells, label, c, rng, dye=None, channels=None):
         p = measurements.resolve(kind, name)
         channels = list(p["channels"]) if p else ["460", "750"]
     if label == "fluorescence":
-        # every channel the protocol reads (pyrene: 334_373 and 334_384), e.g. 470_510
-        data = {channel: (50 + dye_uM * (100 + (2000 - 300 * k) * bound)) * noise(len(wells))
+        # every channel the protocol reads (pyrene: 334_373 and 334_384), e.g. 470_510.
+        # Ratio dyes: the first channel gains less on binding, so the ratio falls (pyrene I1/I3).
+        ratio_dye = name in measurements.dyes() and measurements.dye(name)["metric"] == "ratio"
+        gain = lambda k: 1500 + 500 * k if ratio_dye else 2000 - 300 * k
+        data = {channel: (50 + dye_uM * (100 + gain(k) * bound)) * noise(len(wells))
                 for k, channel in enumerate(channels)}
     else:  # first channel carries the dye, the rest are baselines (e.g. 750 nm)
         data = {channel: (0.04 + dye_uM * 0.05 * 0.6 * noise(len(wells))) if k == 0 else np.full(len(wells), 0.04)
@@ -935,7 +1141,11 @@ def refill_table(c, recipes):
                            how=refill, recipe=None)
     for r in recipes.itertuples():
         below = _fixed(c, "SURFACTANT_SUBSTOCK_REFILL_ML") if r.component == "surfactant" else _fixed(c, "DYE_SUBSTOCK_REFILL_ML")
-        table[r.name] = dict(fill_ml=r.volume_ml, below_ml=below, how="recipe", recipe=r)
+        # A dilute recipe is topped up from lower down, so its top-up fits the vial (same as the
+        # plan); such a vial is drawn well by well down to that level (dispense_batch).
+        level = refill_level(below, r.parent_ml / r.volume_ml, _fixed(c, "SUBSTOCK_MIN_TRANSFER_UL") / 1000,
+                             _VIAL_CAPACITY_ML, WELL_MAX_UL / 1000)
+        table[r.name] = dict(fill_ml=r.volume_ml, below_ml=level, how="recipe", recipe=r, dilute=level < below)
     return table
 
 
@@ -1099,14 +1309,37 @@ def dispense_batch(lash_e, c, wells, table, batch):
             dispensed = True
             liquid = liquids.get(vial, c["SURFACTANT"] if component == "surfactant" else c["DYE_SOLVENT"])
             rule = _rule(c, table, vial)
-            chunks = ([volumes] if rule["fill_ml"] is None
-                      else fill_chunks(volumes, rule["fill_ml"] - rule["below_ml"]))
+            if rule.get("dilute"):
+                chunks = draw_down_chunks(lash_e, c, vial, volumes, rule)
+            else:
+                chunks = ([volumes] if rule["fill_ml"] is None
+                          else fill_chunks(volumes, rule["fill_ml"] - rule["below_ml"]))
             for chunk in chunks:
                 ensure_volume(lash_e, c, vial, float(chunk.sum()), table)
                 lash_e.nr_robot.dispense_from_vials_into_wellplate(
                     pd.DataFrame({vial: chunk}), liquid={vial: liquid}, well_plate_type=c["WELLPLATE_TYPE"])
         if component in pauses and dispensed:
             pause(lash_e, batch, component, pauses[component])
+
+
+def draw_down_chunks(lash_e, c, vial, volumes, rule):
+    """Chunks for a dilute substock, whose top-up only fits once it is near its refill level.
+    Yields one chunk at a time, sized from the vial's volume at that moment: the wells it holds
+    above the level, or (when not even the next well fits) that one well, which ensure_volume
+    then tops the vial up for (the vial is within one well of the level)."""
+    left = list(volumes.index)
+    while left:
+        avail = _volume(lash_e, vial) - rule["below_ml"]
+        take, total = [], 0.0
+        for index in left:
+            if take and total + volumes[index] > avail + 1e-9:
+                break
+            take.append(index)
+            total += volumes[index]
+            if total > avail + 1e-9:
+                break   # the one well that does not fit: topped up first
+        left = left[len(take):]
+        yield volumes.loc[take]
 
 
 def fill_chunks(volumes, max_ml):
@@ -1267,6 +1500,35 @@ def run_analysis(c, output_dir, started, simulate, logger):
         _analyze_one(c, folder, d, logger)
 
 
+def write_fit_checks(c, output_dir):
+    """fit_checks.csv for surfactant_from_round blocks: per dye and read, one sigmoid's midpoint,
+    onset, end and 10-90% width, a poor-fit flag, and, with no transition, why (from the 0 wells)."""
+    from recommenders.cmc_window import FOUND_SNR, describe_flat, fit_check
+    names = [b["name"] for b in c["BLOCKS"] if "surfactant_from_round" in b]
+    path = output_dir / "results.csv"
+    if not names or not path.exists():
+        return None
+    results, rows = pd.read_csv(path), []
+    for name in names:
+        for (dye, minutes), g in results[(results.block == name) & (results.dye_uM > 0)].groupby(["dye", "timepoint_min"]):
+            column = measurements.metric_column(dye)
+            if column not in g:
+                continue
+            g = g[np.isfinite(g[column])]
+            check = fit_check(g.surfactant_mM.to_numpy(), g[column].to_numpy())
+            row = dict(block=name, dye=dye, timepoint_min=minutes)
+            if check is not None:
+                row.update({k: check[k] for k in ("midpoint", "onset", "end", "width_fold", "snr", "poor_fit", "message")})
+            if check is None or check["snr"] < FOUND_SNR:
+                zero = g[g.surfactant_mM == 0][column].to_numpy()
+                row["no_transition"] = describe_flat(g.surfactant_mM.to_numpy(), g[column].to_numpy(), zero,
+                                                     measurements.cmc_direction(dye))
+            rows.append(row)
+    frame = pd.DataFrame(rows)
+    frame.to_csv(output_dir / "fit_checks.csv", index=False)
+    return frame
+
+
 def split_by_dye(c, output_dir, d):
     """output_dir/by_dye/<dye>/: results, spectra, planned wells and config for one dye,
     laid out like a single-dye run so the analysis can read it."""
@@ -1395,6 +1657,15 @@ def execute(config=None, show_gui=True):
             if wells.empty:
                 continue
             logger.info(f"Batch {batch}: {len(wells)} wells, {len(recipes)} new substocks")
+            for name, rec in save_recommendations(c, so_far, output_dir, batch).items():
+                levels = ", ".join(f"{v:.3g}" for v in rec["levels"])
+                logger.info(f"Block {name}: {rec['decision']} from {rec['source']} ({rec['dye']}); "
+                            f"levels {levels} mM")
+                for w in rec["warnings"]:
+                    logger.warning(f"Block {name}: {w}")
+                if rec["decision"] != "provisional":
+                    _send_workflow_slack(lash_e, f"{_WORKFLOW_NAME} round 2 ({name}): {rec['decision']}"
+                                                 + (f"; {rec['warnings'][0]}" if rec["warnings"] else ""))
             if not recipes.empty:
                 made.append(recipes)
             all_recipes = (pd.concat(made, ignore_index=True) if made  # every substock so far, for top-ups
@@ -1412,6 +1683,14 @@ def execute(config=None, show_gui=True):
             sources = after_batch(planned)
         lash_e.discard_used_wellplate()
         run_analysis(c, output_dir, started, lash_e.simulate, logger)
+        try:
+            checks = write_fit_checks(c, output_dir)
+            for _, r in (checks if checks is not None else pd.DataFrame()).iterrows():
+                if r.get("poor_fit") is True or isinstance(r.get("no_transition"), str):
+                    logger.warning(f"{r['block']} {r['dye']} t={r['timepoint_min']:g} min: "
+                                   f"{r.get('no_transition') if isinstance(r.get('no_transition'), str) else r['message']}")
+        except Exception as e:
+            logger.warning(f"Could not write fit_checks.csv ({type(e).__name__}: {e})")
         logger.info(f"Workflow complete; results in {output_dir}")
         _send_workflow_slack(lash_e, f"{_WORKFLOW_NAME} complete; results in {output_dir.name}")
         return output_dir

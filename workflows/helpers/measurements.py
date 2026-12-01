@@ -71,6 +71,14 @@ def metric_column(dye_name):
     return f"fluorescence_{protocol(d['reads']['intensity'])['channels'][0]}"
 
 
+def cmc_direction(dye_name):
+    """"up" or "down": how the dye's metric moves above the CMC (dyes.<name>.cmc_direction)."""
+    direction = dye(dye_name).get("cmc_direction")
+    if direction not in ("up", "down"):
+        raise ValueError(f"Dye {dye_name!r} needs cmc_direction up or down in {FILE.name}")
+    return direction
+
+
 def ratio_columns(dye_name):
     """(first, second) intensity columns for a ratio dye, else None."""
     d = dye(dye_name)
