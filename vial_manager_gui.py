@@ -1837,7 +1837,9 @@ class ConfigEditor(QWidget):
             if all(isinstance(item, str) for item in value):
                 widget.setText(", ".join(value))
             else:
-                widget.setText(str(value))
+                # YAML flow text (null, not None) so _save_config's yaml.safe_load restores the types.
+                widget.setText(yaml.safe_dump(value, default_flow_style=True, sort_keys=False,
+                                               width=float("inf")).strip())
             widget.setToolTip("List items (comma-separated for strings)")
             return widget
         
