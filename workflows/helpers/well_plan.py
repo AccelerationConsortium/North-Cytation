@@ -211,6 +211,20 @@ def _cover_variable(targets, component, sources, max_ul, rules):
             _add_substock(conc, component, sources, rules)
 
 
+def _cover_range(low, high, component, sources, max_ul, rules):
+    """Add substocks so every level in [low, high] has a source: walk down from high; at
+    each level take the source that reaches lowest, and where nothing reaches, add a
+    substock that gives that level at just under max_ul (1% overlap with the one above)."""
+    min_ul, total = _min_ul(rules, component), rules["total_ul"]
+    level = high
+    while level >= low * (1 - _REL_TOL):
+        found = _variable_source(level, component, sources, max_ul, rules)
+        if found is None:
+            _add_substock(level * 1.01 * total / max_ul, component, sources, rules)
+            found = _variable_source(level, component, sources, max_ul, rules)
+        level = found[0]["conc"] * min_ul / total * (1 - 1e-6)   # just below what it reaches
+
+
 def plan_wells(targets, rules, existing=None, later_targets=None):
     """Return (wells, sources, recipes).
 
@@ -249,6 +263,12 @@ def plan_wells(targets, rules, existing=None, later_targets=None):
     # Water + surfactant per water well: all of total_ul if the dye solvent evaporates.
     aqueous_ul = total if rules.get("dye_solvent_evaporates") else total - dye_ul
     _cover_variable(targets.loc[~water, "dye_uM"], "dye", sources, min(well_max, total), rules)
+    # rules["cover_surfactant"] = (low, high): also make substocks so ANY surfactant level in
+    # that range has a source (for later batches whose levels are not known yet, e.g. an
+    # adaptive round 2), spaced as far apart as the volume limits allow.
+    cover = rules.get("cover_surfactant")
+    if cover:
+        _cover_range(*cover, "surfactant", sources, min(well_max, aqueous_ul), rules)
     _cover_variable(targets.loc[water, "surfactant_mM"], "surfactant", sources,
                     min(well_max, aqueous_ul), rules)
 

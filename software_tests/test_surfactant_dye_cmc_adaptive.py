@@ -142,14 +142,41 @@ def test_dilute_substocks_are_topped_up_from_lower_down():
 
 
 def test_this_config_uses_40_uL_and_the_scheduler_keeps_it():
-    """SURFACTANT_PREFERRED_MIN_UL: 40 in this config only (default 75): fewer SDS substocks."""
+    """SURFACTANT_PREFERRED_MIN_UL: 40 in this config only (default 75)."""
     from workflow_config_manager import ConfigManager
     raw = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))
     raw["INPUT_VIAL_STATUS_FILE"] = str(ROOT / raw["INPUT_VIAL_STATUS_FILE"])
     selected = ConfigManager.resolve_workflow_config("surfactant_dye_cmc", dict(vars(w)), config=raw, show_gui=False)
     assert selected["SURFACTANT_PREFERRED_MIN_UL"] == 40.0
-    sds = lambda c: (lambda r: (r.component == "surfactant").sum())(w.build_plan(c)["recipes"])
-    assert sds(config()) == 5
-    default = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))
-    default.pop("SURFACTANT_PREFERRED_MIN_UL")
-    assert sds(w.resolve_stocks(default)) == 11
+    assert w.planning_rules(config())["preferred_min_ul"]["surfactant"] == 40.0
+
+
+def test_round1_substocks_cover_any_round2_level():
+    """Adaptive runs: round 1 makes 7 SDS substocks that reach every level of its range
+    with 40-195 uL, so round 2 never needs a new one, wherever the CMC lands."""
+    c = config()
+    top = w.top_surfactant_mM(c)
+    for cmc in np.geomspace(top / 9e4, top * 0.95, 12):
+        for width in (1.4, 100):
+            rng = np.random.default_rng(42)
+            wells1, planned1, recipes1 = w.plan_batch(c, 1, None, set(), rng)
+            assert (recipes1.component == "surfactant").sum() == 7
+            _, _, recipes2 = w.plan_batch(c, 2, [dict(s) for s in w.after_batch(planned1)], set(wells1.well_index),
+                                          rng, round1_results(c, cmc, width))
+            assert (recipes2.component == "surfactant").sum() == 0, f"CMC {cmc:.3g}, width {width}"
+
+
+def test_fixed_runs_do_not_cover_a_range():
+    three = yaml.safe_load((ROOT / "workflow_configs" / "surfactant_dye_cmc_3dye.yaml").read_text(encoding="utf-8"))
+    assert w.adaptive_cover(w.resolve_stocks(three), 1) is None
+    assert w.adaptive_cover(config(), 1) == pytest.approx((w.top_surfactant_mM(config()) / 1e5, w.top_surfactant_mM(config())))
+    assert w.adaptive_cover(config(), 2) is None
+
+
+def test_cover_range_leaves_no_gaps():
+    from workflows.helpers.well_plan import _cover_range, _variable_source, stock_sources
+    rules = w.planning_rules(config())
+    sources = stock_sources(rules)
+    _cover_range(0.0005, 48.75, "surfactant", sources, 195.0, rules)
+    for level in np.geomspace(0.0005, 48.75, 3000):
+        assert _variable_source(level, "surfactant", sources, 195.0, rules) is not None

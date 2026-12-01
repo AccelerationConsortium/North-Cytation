@@ -662,6 +662,23 @@ def round_recommendations(c, results=None):
     return out
 
 
+def adaptive_cover(c, batch):
+    """(low, high) surfactant range to cover with substocks in this batch, or None.
+
+    Automatic for adaptive runs: in the batch of a block that a surfactant_from_round block
+    learns from, substocks are made so any level from that block's lowest level up to the
+    top can be made (round 2 can land anywhere, and then needs no new surfactant substocks).
+    Fixed runs (no surfactant_from_round block) plan exactly as before."""
+    lows = []
+    for b in c["BLOCKS"]:
+        if "surfactant_from_round" not in b:
+            continue
+        source = next(s for s in c["BLOCKS"] if s["name"] == b["surfactant_from_round"]["block"])
+        if source["batch"] == batch:
+            lows += [v for v in block_surfactant_mM(c, source) if v > 0]
+    return (min(lows), top_surfactant_mM(c)) if lows else None
+
+
 def extra_block_targets(c, batch, results):
     """Target rows (like configured_targets()) for this batch's surfactant_from_round blocks,
     with levels from round_recommendations()."""
@@ -758,6 +775,7 @@ def plan_batch(c, batch, sources, used_wells, rng, results=None):
     # shared; each call sees only its own dye's stock and substocks (the others are set
     # aside as _OTHER_DYE and restored after).
     sources = [dict(s) for s in (sources if sources is not None else initial_sources(c))]
+    cover = adaptive_cover(c, batch)
     demand, topups, all_wells, all_recipes = {}, {}, [], []
     for entry in dye_entries(c):
         mine = targets[targets.dye == entry["dye"]]
@@ -766,7 +784,10 @@ def plan_batch(c, batch, sources, used_wells, rng, results=None):
         for s in sources:
             if s.get("dye") is not None and s["dye"] != entry["dye"]:
                 s["component"] = _OTHER_DYE
-        wells, sources, recipes = plan_wells(mine, planning_rules(c, entry["dye"]), existing=sources,
+        rules = planning_rules(c, entry["dye"])
+        if cover:
+            rules["cover_surfactant"] = cover
+        wells, sources, recipes = plan_wells(mine, rules, existing=sources,
                                              later_targets=later[later.dye == entry["dye"]])
         for s in sources:
             if s["component"] == _OTHER_DYE:

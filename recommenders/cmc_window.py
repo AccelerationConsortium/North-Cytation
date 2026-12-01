@@ -98,9 +98,12 @@ def describe_fit(f):
                 change=f["hi"] - f["lo"], snr=abs(f["hi"] - f["lo"]) / max(f["scatter"], 1e-12))
 
 
-def _window(x0, half_lo, half_hi, top_x, n):
-    """n levels (log10) from x0 - half_lo to x0 + half_hi, clipped at top_x; packed near x0 when narrow."""
+def _window(x0, half_lo, half_hi, top_x, n, bottom_x=None):
+    """n levels (log10) from x0 - half_lo to x0 + half_hi, clipped to [bottom_x, top_x];
+    packed near x0 when narrow."""
     half_hi = min(half_hi, top_x - x0)
+    if bottom_x is not None:
+        half_lo = min(half_lo, x0 - bottom_x)
     focus = 2.0 if max(half_lo, half_hi) < PACKED_BELOW_DECADES else 1.0
     t = np.linspace(-1.0, 1.0, n)
     s = np.sinh(focus * t) / np.sinh(focus)
@@ -140,7 +143,9 @@ def recommend(conc, signal, direction, top, levels=12):
                  and (x < f["x0"]).sum() >= MIN_SIDE_WELLS and (x > f["x0"]).sum() >= MIN_SIDE_WELLS)
     if found:
         half = max(MIN_HALF_DECADES, step + WINDOW_WIDTHS * f["w"])
-        x = _window(f["x0"], half, half + math.log10(TOP_EXTRA), top_x, levels)
+        # Clipped to round 1's range: the top the stock allows, and round 1's lowest level
+        # (the range the substocks were planned for).
+        x = _window(f["x0"], half, half + math.log10(TOP_EXTRA), top_x, levels, bottom_x=float(xs.min()))
         if f["x0"] + _P95 * f["w"] > top_x:
             warnings.append("CMC near top of range: the change is not finished at the top concentration; "
                             "use a more concentrated stock")
