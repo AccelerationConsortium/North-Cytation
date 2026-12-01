@@ -75,6 +75,10 @@ class ConfigManager:
             if missing:
                 raise KeyError(f"Incomplete config for {workflow_name}; missing keys: {', '.join(missing)}")
             selected = {key: config[key] for key in keys}
+            # Optional keys (a workflow's _OPTIONAL_CONFIG_KEYS): kept when the config gives them.
+            for key in workflow_globals.get('_OPTIONAL_CONFIG_KEYS', ()):
+                if key in config:
+                    selected[key] = config[key]
         if type(selected['SIMULATE']) is not bool:
             raise ValueError("SIMULATE must be a boolean.")
         if config is not None and selected['INPUT_VIAL_STATUS_FILE'] is not None:

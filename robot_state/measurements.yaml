@@ -98,6 +98,7 @@ protocols:
 #   reads     the protocol for each kind of read (a workflow's READS names kinds)
 #   metric    what the CMC fit uses: intensity (first intensity channel) or ratio (first / second)
 #   epsilon   molar absorptivity at the absorbance peak, with the solvent it was measured in
+#   cmc_direction  how the metric moves as surfactant goes above the CMC: up or down
 dyes:
   coumarin-6:
     reads:
@@ -106,14 +107,17 @@ dyes:
       fluorescence_spectrum: coumarin6_fl_spectrum_hires
       absorbance_spectrum: coumarin6_abs_spectrum_5nm
     metric: intensity
+    cmc_direction: up
     epsilon: {per_M_cm: 54000, nm: 460, solvent: ethanol, source: "PhotochemCAD (459 nm)"}
   pyrene:
     reads:
       intensity: pyrene_intensity
       fluorescence_spectrum: pyrene_fl_spectrum_hires
     metric: ratio
+    cmc_direction: down   # I1/I3 falls in micelles
   nile-red:
     reads:
       intensity: nilered_intensity
       fluorescence_spectrum: nilered_fl_spectrum_hires
     metric: intensity
+    cmc_direction: up

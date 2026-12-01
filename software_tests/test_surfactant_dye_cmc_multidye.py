@@ -13,6 +13,7 @@ from workflows.helpers import stock_units
 from workflows.surfactant_dye_cmc import build_plan, cmc_levels, read_protocols, total_demand
 
 BASE = {key: getattr(workflow, key) for key in workflow._CONFIG_KEYS}
+BASE["SURFACTANT_STOCK_MM"] = 50.0  # given directly; the default vial file has no stock_ids
 
 DYES = [dict(dye="coumarin-6", stock_vial="coumarin6_stock", stock_uM=918.0),
         dict(dye="pyrene", stock_vial="pyrene_stock", stock_uM=3990.0),
@@ -131,9 +132,22 @@ class MultiDyePlanTests(unittest.TestCase):
             build_plan(config(DYES=[DYES[0], dict(DYES[0], stock_vial="other")]))
 
     def test_single_dye_config_still_plans_as_before(self):
-        wells = build_plan(dict(BASE))["wells"]
-        self.assertEqual(set(wells.dye), {BASE["DYE"]})
+        # one dye keeps the old substock names (dye_sub_<n>), so existing vial layouts still fit
+        wells = build_plan(config(DYES=[dict(DYES[0], stock_uM=300.0)], BLOCKS=BASE["BLOCKS"],
+                                  READS=BASE["READS"], BATCH_SCHEDULES_MIN=BASE["BATCH_SCHEDULES_MIN"],
+                                  DISPENSE_PAUSES=BASE["DISPENSE_PAUSES"]))["wells"]
+        self.assertEqual(set(wells.dye), {"coumarin-6"})
         self.assertTrue(wells.loc[wells.dye_uM > 0, "dye_source"].str.startswith("dye_sub").all())
+
+    def test_old_coumarin_configs_plan_the_same_plate(self):
+        import yaml
+        for name in ("surfactant_dye_cmc.yaml", "surfactant_dye_cmc_queue/dye_last.yaml"):
+            c = yaml.safe_load(open(f"workflow_configs/{name}"))
+            resolved = workflow.resolve_stocks(c)
+            self.assertEqual(resolved["SURFACTANT_STOCK_MM"], 50.0)  # SDS-001 in stocks.csv
+            self.assertEqual(resolved["DYES"][0]["stock_uM"], 918.0)  # COUMARIN6-004, as the config had
+            wells = build_plan(c)["wells"]
+            self.assertEqual(wells.groupby("block").size().to_dict(), {"cmc": 42, "dye_matrix": 44, "stock_check": 10})
 
     def test_each_dye_is_read_on_its_own_wells(self):
         c = config()

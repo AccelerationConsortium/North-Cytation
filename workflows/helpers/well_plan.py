@@ -125,12 +125,31 @@ def top_up(fill_ml, ratio, current_ml, min_parent_ml, capacity_ml):
     return parent, add - parent
 
 
+def refill_level(refill_ml, ratio, min_parent_ml, capacity_ml, margin_ml=0.0):
+    """Level a substock is topped up below: refill_ml, or lower when a top-up from refill_ml
+    would overfill the vial (a dilute recipe whose smallest parent transfer brings a large
+    volume of diluent). margin_ml: how far above the level a top-up may start (one well's
+    draw, as such vials are drawn down well by well). Error if even an empty vial could not
+    take the smallest top-up."""
+    least_add = min_parent_ml / ratio if ratio > 0 else math.inf
+    if refill_ml + least_add <= capacity_ml + 1e-9:
+        return refill_ml
+    level = capacity_ml - least_add - margin_ml
+    if level <= 0:
+        raise ValueError(f"A top-up needs {least_add:.2f} mL to keep a {min_parent_ml * 1000:.0f} uL parent "
+                         f"transfer; more than a {capacity_ml:g} mL vial holds. Lower the minimum transfer")
+    return level
+
+
 def _refill_draws(s, draw_ml, rules):
     """(top-ups, parent_ml, diluent_ml, left_ml) a substock needs to supply draw_ml,
     counting the first make if it is new, or what an earlier batch left in it
     (left_ml: usable mL above the refill level). Assumes each top-up starts at the
     refill level."""
-    fill, refill = s["volume_ml"], rules["substock_refill_ml"][s["component"]]
+    fill = s["volume_ml"]
+    refill = refill_level(rules["substock_refill_ml"][s["component"]], s["parent_ml"] / fill,
+                          rules["substock_min_transfer_ul"] / 1000, rules["vial_capacity_ml"],
+                          rules["well_max_ul"] / 1000)
     usable = fill - refill
     if usable <= 0:
         raise ValueError(f"{s['name']}: fill volume {fill:g} mL must be above its refill level {refill:g} mL")
@@ -192,6 +211,20 @@ def _cover_variable(targets, component, sources, max_ul, rules):
             _add_substock(conc, component, sources, rules)
 
 
+def _cover_range(low, high, component, sources, max_ul, rules):
+    """Add substocks so every level in [low, high] has a source: walk down from high; at
+    each level take the source that reaches lowest, and where nothing reaches, add a
+    substock that gives that level at just under max_ul (1% overlap with the one above)."""
+    min_ul, total = _min_ul(rules, component), rules["total_ul"]
+    level = high
+    while level >= low * (1 - _REL_TOL):
+        found = _variable_source(level, component, sources, max_ul, rules)
+        if found is None:
+            _add_substock(level * 1.01 * total / max_ul, component, sources, rules)
+            found = _variable_source(level, component, sources, max_ul, rules)
+        level = found[0]["conc"] * min_ul / total * (1 - 1e-6)   # just below what it reaches
+
+
 def plan_wells(targets, rules, existing=None, later_targets=None):
     """Return (wells, sources, recipes).
 
@@ -230,6 +263,12 @@ def plan_wells(targets, rules, existing=None, later_targets=None):
     # Water + surfactant per water well: all of total_ul if the dye solvent evaporates.
     aqueous_ul = total if rules.get("dye_solvent_evaporates") else total - dye_ul
     _cover_variable(targets.loc[~water, "dye_uM"], "dye", sources, min(well_max, total), rules)
+    # rules["cover_surfactant"] = (low, high): also make substocks so ANY surfactant level in
+    # that range has a source (for later batches whose levels are not known yet, e.g. an
+    # adaptive round 2), spaced as far apart as the volume limits allow.
+    cover = rules.get("cover_surfactant")
+    if cover:
+        _cover_range(*cover, "surfactant", sources, min(well_max, aqueous_ul), rules)
     _cover_variable(targets.loc[water, "surfactant_mM"], "surfactant", sources,
                     min(well_max, aqueous_ul), rules)
 

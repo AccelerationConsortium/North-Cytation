@@ -8,6 +8,9 @@ from workflows.surfactant_dye_cmc import (build_plan, fill_chunks, plate_layout,
                                           reusable_substocks, total_demand, update_substock_record)
 
 BASE = {key: getattr(workflow, key) for key in workflow._CONFIG_KEYS}
+# Stocks given directly (the default vial file has no stock_ids). DYE / DYE_STOCK_VIAL /
+# DYE_STOCK_UM are test shorthands, turned into the one-entry DYES list by config().
+BASE.update(SURFACTANT_STOCK_MM=50.0, DYE="coumarin-6", DYE_STOCK_VIAL="coumarin6_stock", DYE_STOCK_UM=300.0)
 
 
 # For tests whose own blocks have no pause after dye.
@@ -17,6 +20,8 @@ NO_PAUSE = dict(DYE_SOLVENT_EVAPORATES=False, DISPENSE_PAUSES=[])
 def config(**changes):
     c = dict(BASE)
     c.update(changes)
+    if "DYES" not in changes:
+        c["DYES"] = [dict(dye=c["DYE"], stock_vial=c["DYE_STOCK_VIAL"], stock_uM=c["DYE_STOCK_UM"])]
     return c
 
 

@@ -1,37 +1,30 @@
-# surfactant_dye_cmc: SDS CMC with three dyes on one 96-well plate (planned 2026-11-30).
+# SDS CMC, three dyes on one 96-well plate
 # Per dye: 15 SDS levels (0 + 14 packed around the CMC guess, 0.5x to 3x) x 2 replicates,
-# plus a dye-free water blank and a dye-free SDS blank at 3x CMC = 32 wells; 3 dyes = 96.
-# Wells are placed at random across the plate. Reads per dye: intensity + high-res
-# fluorescence spectrum, no absorbance. Stock concentrations come from status/stocks.csv.
+# plus a dye-free water blank and a dye-free SDS blank = 32 wells; 3 dyes = 96, placed at random.
 SIMULATE: true
 INPUT_VIAL_STATUS_FILE: status/surfactant_dye_cmc_3dye_vials.csv
 WELLPLATE_TYPE: 96 WELL PLATE
+
+# Surfactant (stock concentration comes from status/stocks.csv)
 SURFACTANT: SDS
 SURFACTANT_STOCK_VIAL: SDS_stock
 SURFACTANT_REFILL_VIAL: [SDS_refill_1]
-SURFACTANT_STOCK_MM: null   # from stocks.csv (SDS-001)
-SURFACTANT_CMC_MM: 8.6      # guess; the SDS levels are set from it
-# Single-dye settings: not used while DYES is set.
-DYE: coumarin-6
-DYE_STOCK_VIAL: coumarin6_stock
-DYE_STOCK_UM: null
+SURFACTANT_CMC_MM: 8.6          # guess; levels can be set from it
+
+# Dyes (stock concentrations come from status/stocks.csv)
 DYES:
-- dye: coumarin-6
-  stock_vial: coumarin6_stock
-  stock_uM: null            # from stocks.csv (COUMARIN6-004)
-- dye: pyrene
-  stock_vial: pyrene_stock
-  stock_uM: null            # from stocks.csv (PYRENE-001)
-- dye: nile-red
-  stock_vial: nilered_stock
-  stock_uM: null            # from stocks.csv (NILERED-001)
+- {dye: coumarin-6, stock_vial: coumarin6_stock}
+- {dye: pyrene,     stock_vial: pyrene_stock}
+- {dye: nile-red,   stock_vial: nilered_stock}
 DYE_SOLVENT: ethanol
 DYE_SOLVENT_VIAL: ethanol
 SOLVENT_REFILL_VIAL: [ethanol_refill]
+DYE_SOLVENT_EVAPORATES: true
+
+# Wells
 WATER_VIAL: water
 TOTAL_VOLUME_UL: 200.0
 DYE_VOLUME_UL: 25.0
-DYE_SOLVENT_EVAPORATES: true
 BLOCKS:
 - name: cmc
   batch: 1
@@ -45,7 +38,9 @@ BLOCKS:
   replicates: 1
   surfactant_x_cmc: [0.0, 3.0]   # water only, and SDS at the top level, both without dye
   dye_uM: [0.0]
-READS: [intensity, fluorescence_spectrum]   # each dye's protocols: robot_state/measurements.yaml
+
+# Reads and timing
+READS: [intensity, fluorescence_spectrum]
 BATCH_SCHEDULES_MIN: [[0, 60, 120, 240, 480, 720, 960]]
 DISPENSE_ORDER: [dye, water, surfactant, solvent]
 DISPENSE_PAUSES: [{batch: 1, after: dye, minutes: 60}]
