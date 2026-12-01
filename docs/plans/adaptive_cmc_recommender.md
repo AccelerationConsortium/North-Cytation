@@ -45,7 +45,7 @@ Fit: 4-parameter sigmoid in log concentration (same as the simulation). Report t
 - More fit models (two steps, no plateau) once real polymer data shows them.
 
 ## Built (2026-12-01)
-- Config: `workflow_configs/surfactant_dye_cmc_adaptive.yaml`; scheduler list `scheduler/config_lists/surfactant_dye_cmc_adaptive.yaml`; vials `status/surfactant_dye_cmc_adaptive_vials.csv` (7 SDS substock vials: see substocks below).
+- Config: `workflow_configs/surfactant_dye_cmc_adaptive.yaml`; scheduler list `scheduler/config_lists/surfactant_dye_cmc_adaptive.yaml`; vials: the real deck file `status/surfactant_dye_cmc_3dye_vials.csv` (shared with the 3-dye config, so recorded substocks are reused).
 - New block keys: `surfactant_from_top`, `surfactant_from_round`, `dyes`. `SURFACTANT_CMC_MM` may be null when no block uses it.
 - Run folder: `round2_recommendation.yaml`, `round2_from_round1.png`, `fit_checks.csv`.
 - READS is intensity only (no spectra), so round 1 is read and decided quickly.
@@ -57,3 +57,5 @@ Fit: 4-parameter sigmoid in log concentration (same as the simulation). Report t
 - Simulated end-to-end run (scheduler simulation session) completed: round 1 found, round 2 planned and read, analysis and fit checks written.
 - Substocks (automatic in adaptive runs, `adaptive_cover`): round 1 makes surfactant substocks that reach ANY level of its range with 40-195 uL (`well_plan._cover_range`, spaced ~4.9x apart): 7 for SDS, and round 2 never needs a new one (checked over 160 CMC/width cases). Fixed runs plan as before (fewest substocks for their known levels).
 - Round 2 is clipped to round 1's range at the bottom too (as at the top). Cost in the simulation: CMC within 25% 79% -> 77% at 100x-wide transitions only.
+- Uses the real deck file (shared with the 3-dye config), so the 3-dye run's recorded substocks are reused (within 72 h). On the 2026-12-01 deck: 6 reused, 8 new; 8 empty vials added to the deck file (slots 21-23, 27-31). ethanol_refill must hold ~14 mL for the new dye substocks (the start-up check stops the run otherwise).
+- Every substock (not only dilute ones) is drawn down to its refill level before a top-up, with chunks sized from the vial's actual volume (`draw_down_chunks`). Before, a part-full (reused) substock could be topped up early and overfill.

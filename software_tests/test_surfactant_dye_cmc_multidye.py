@@ -226,7 +226,13 @@ class StockUnitTests(unittest.TestCase):
                 get("X", "uM")
 
     def test_null_concentrations_are_filled_from_stocks_csv(self):
-        c = config(INPUT_VIAL_STATUS_FILE="status/surfactant_dye_cmc_3dye_vials.csv", SURFACTANT_STOCK_MM=None,
+        # Its own vial file (the deck file's stock_ids change as stocks are remade).
+        rows = [("SDS_stock", "SDS-001"), ("coumarin6_stock", "COUMARIN6-004"),
+                ("pyrene_stock", "PYRENE-001"), ("nilered_stock", "NILERED-001")]
+        folder = tempfile.mkdtemp()
+        vial_file = str(Path(folder) / "vials.csv")
+        pd.DataFrame([dict(vial_name=v, stock_id=s) for v, s in rows]).to_csv(vial_file, index=False)
+        c = config(INPUT_VIAL_STATUS_FILE=vial_file, SURFACTANT_STOCK_MM=None,
                    DYES=[dict(d, stock_uM=None) for d in DYES])
         resolved = workflow.resolve_stocks(c)
         self.assertEqual(resolved["SURFACTANT_STOCK_MM"], 50.0)

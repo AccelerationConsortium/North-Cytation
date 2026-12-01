@@ -15,7 +15,7 @@
 # ----------------------------------------------------------------------------
 SURFACTANT: SDS                  # name in liquids.yaml
 SURFACTANT_STOCK_VIAL: SDS_stock # its concentration comes from status/stocks.csv (any units)
-SURFACTANT_REFILL_VIAL: [SDS_refill_1, SDS_refill_2]  # more of the same stock, used in order
+SURFACTANT_REFILL_VIAL: [SDS_refill_1]  # more of the same stock, used in order
 SURFACTANT_CMC_MM: null          # no guess needed; round 1 starts from the stock
 
 DYES:                            # concentrations come from status/stocks.csv
@@ -23,7 +23,7 @@ DYES:                            # concentrations come from status/stocks.csv
 - {dye: pyrene,     stock_vial: pyrene_stock}
 - {dye: nile-red,   stock_vial: nilered_stock}
 
-INPUT_VIAL_STATUS_FILE: status/surfactant_dye_cmc_adaptive_vials.csv   # where every vial is
+INPUT_VIAL_STATUS_FILE: status/surfactant_dye_cmc_3dye_vials.csv   # the deck (shared with the 3-dye config)
 
 # ----------------------------------------------------------------------------
 # The plate: three blocks
@@ -67,6 +67,6 @@ TOTAL_VOLUME_UL: 200.0           # water + surfactant per well (the dye's ethano
 DYE_VOLUME_UL: 25.0              # dye solution per well
 DYE_SOLVENT: ethanol
 DYE_SOLVENT_VIAL: ethanol
-SOLVENT_REFILL_VIAL: [ethanol_refill, ethanol_refill_2, ethanol_refill_3]
+SOLVENT_REFILL_VIAL: [ethanol_refill]
 DYE_SOLVENT_EVAPORATES: true
 SURFACTANT_PREFERRED_MIN_UL: 40.0   # this config only (default 75): fewer surfactant substocks

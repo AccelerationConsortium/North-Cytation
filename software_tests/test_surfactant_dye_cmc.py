@@ -210,7 +210,8 @@ class SurfactantDyeCmcPlanTests(unittest.TestCase):
         wells = plan["wells"][plan["wells"].batch == batch]
         events = []
         robot = SimpleNamespace(dispense_from_vials_into_wellplate=lambda frame, **kw: events.append(
-            ("dispense", frame.columns[0])))
+            ("dispense", frame.columns[0])),
+            get_vial_info=lambda vial, key: 8.0)   # full vials (substock chunks are sized from the volume)
         lash = SimpleNamespace(nr_robot=robot, simulate=True, logger=mock.Mock())
         with mock.patch.object(workflow, "ensure_volume"), \
                 mock.patch.object(workflow, "pause", lambda l, b, comp, m: events.append(("pause", comp, m))):

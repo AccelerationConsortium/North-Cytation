@@ -1163,7 +1163,7 @@ def refill_table(c, recipes):
     for r in recipes.itertuples():
         below = _fixed(c, "SURFACTANT_SUBSTOCK_REFILL_ML") if r.component == "surfactant" else _fixed(c, "DYE_SUBSTOCK_REFILL_ML")
         # A dilute recipe is topped up from lower down, so its top-up fits the vial (same as the
-        # plan); such a vial is drawn well by well down to that level (dispense_batch).
+        # plan); every substock is drawn down to its level before a top-up (dispense_batch).
         level = refill_level(below, r.parent_ml / r.volume_ml, _fixed(c, "SUBSTOCK_MIN_TRANSFER_UL") / 1000,
                              _VIAL_CAPACITY_ML, WELL_MAX_UL / 1000)
         table[r.name] = dict(fill_ml=r.volume_ml, below_ml=level, how="recipe", recipe=r, dilute=level < below)
@@ -1330,7 +1330,9 @@ def dispense_batch(lash_e, c, wells, table, batch):
             dispensed = True
             liquid = liquids.get(vial, c["SURFACTANT"] if component == "surfactant" else c["DYE_SOLVENT"])
             rule = _rule(c, table, vial)
-            if rule.get("dilute"):
+            if rule["how"] == "recipe":
+                # Substocks: chunks from the vial's volume at that moment (it may start part-full,
+                # e.g. reused), topped up only near its refill level so the top-up fits the vial.
                 chunks = draw_down_chunks(lash_e, c, vial, volumes, rule)
             else:
                 chunks = ([volumes] if rule["fill_ml"] is None
@@ -1344,7 +1346,7 @@ def dispense_batch(lash_e, c, wells, table, batch):
 
 
 def draw_down_chunks(lash_e, c, vial, volumes, rule):
-    """Chunks for a dilute substock, whose top-up only fits once it is near its refill level.
+    """Chunks for a substock, whose top-up only fits once it is near its refill level.
     Yields one chunk at a time, sized from the vial's volume at that moment: the wells it holds
     above the level, or (when not even the next well fits) that one well, which ensure_volume
     then tops the vial up for (the vial is within one well of the level)."""
