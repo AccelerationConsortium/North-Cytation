@@ -133,7 +133,7 @@ lash_e.nr_robot.mix_well_in_wellplate(wp_index, volume_mL, repeats=3)
 ```
 - `North_Robot.mix_well_in_wellplate()` — `North_Safe.py`
 - **Caution**: pipet-tip mixing risks cross-contamination between wells if tip management is not careful
-- Preferred alternative: include a plate shake step in the Cytation measurement protocol (no tips involved)
+- Preferred alternative: shake the plate in the Cytation (`measure_wellplate(shake_seconds=...)`; no tips involved)
 
 ### 6. Wellplate management
 

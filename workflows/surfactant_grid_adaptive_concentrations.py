@@ -222,11 +222,19 @@ MEASUREMENT_INTERVAL = 96    # Measure every N wells to prevent evaporation
 MIN_WELL_PIPETTE_VOLUME_UL = 10.0  # Minimum volume for well dispensing
 MAX_SURFACTANT_VOLUME_UL = 90.0   # Maximum surfactant volume per well
 
-# Measurement protocol files for Cytation TODO: Add shaking for 10 minutes... 
-SHAKE_WAIT_PROTOCOL = r"C:\Protocols\shake_5_wait_5.prt" #<----- Make this protocol
+# Shakes are set from code (2026-12-02): each adds a ~15 s discarded whole-plate read.
+SHAKE_SECONDS = 300                # shake before turbidity/fluorescence measurements
+WAIT_AFTER_SHAKE_SECONDS = 300     # then wait, plate in the reader
+KINETICS_SHAKE_SECONDS = 300       # the kinetics step's shake (shake_5.prt was 5 min)
+SHAKE_WAIT_PROTOCOL = None         # older configs: a .prt used instead of SHAKE_SECONDS + WAIT_AFTER_SHAKE_SECONDS
+# Measurement protocol files for Cytation
 TURBIDITY_PROTOCOL_FILE = r"C:\Protocols\CMC_Absorbance_96.prt"
 FLUORESCENCE_PROTOCOL_FILE = r"C:\Protocols\CMC_Fluorescence_96.prt"
-SHAKE_PROTOCOL = r"C:\Protocols\shake_5.prt"
+SHAKE_PROTOCOL = None              # older configs: a .prt used instead of KINETICS_SHAKE_SECONDS
+# Added 2026-12-02: saved configs without the new keys get the defaults above; ones that name
+# the old shake files keep using them.
+_OPTIONAL_CONFIG_KEYS = ("SHAKE_SECONDS", "WAIT_AFTER_SHAKE_SECONDS", "KINETICS_SHAKE_SECONDS",
+                         "SHAKE_WAIT_PROTOCOL", "SHAKE_PROTOCOL")
 
 # File paths
 INPUT_VIAL_STATUS_FILE = "../utoronto_demo/status/surfactant_grid_vials_expanded.csv"
@@ -380,12 +388,17 @@ _CONFIG_DOCS = {
                                    "unit": "uL", "affects": ["tips", "liquids"]},
     "MAX_SURFACTANT_VOLUME_UL": {"description": "Maximum combined surfactant volume allowed per well.",
                                   "unit": "uL", "affects": ["tips", "liquids"]},
-    "SHAKE_WAIT_PROTOCOL": {"description": "Cytation protocol used to shake and wait before turbidity measurements.",
+    "SHAKE_SECONDS": {"description": "Shake before turbidity/fluorescence measurements; adds a ~15 s discarded whole-plate read.",
+                      "unit": "s", "affects": ["duration"]},
+    "WAIT_AFTER_SHAKE_SECONDS": {"description": "Wait after that shake, plate in the reader, before measuring.",
+                                 "unit": "s", "affects": ["duration"]},
+    "KINETICS_SHAKE_SECONDS": {"description": "Shake length in the kinetics step.", "unit": "s", "affects": ["duration"]},
+    "SHAKE_WAIT_PROTOCOL": {"description": "Older configs: Cytation protocol used instead of SHAKE_SECONDS + WAIT_AFTER_SHAKE_SECONDS.",
                              "unit": None, "affects": ["duration"]},
     "TURBIDITY_PROTOCOL_FILE": {"description": "Cytation protocol used to measure turbidity.", "unit": None, "affects": ["duration"]},
     "FLUORESCENCE_PROTOCOL_FILE": {"description": "Cytation protocol used to measure fluorescence after DMSO addition.",
                                    "unit": None, "affects": ["duration"]},
-    "SHAKE_PROTOCOL": {"description": "Cytation protocol used for the kinetics shake step.", "unit": None, "affects": ["duration"]},
+    "SHAKE_PROTOCOL": {"description": "Older configs: Cytation protocol used instead of KINETICS_SHAKE_SECONDS.", "unit": None, "affects": ["duration"]},
     "INPUT_VIAL_STATUS_FILE": {"description": "Vial layout CSV used to identify stock, substock, water, and buffer vials.",
                                "unit": None, "affects": ["vials", "liquids"], "shares": "vial_layout"},
     "SURFACTANT_LIBRARY": {"description": "Stock concentration and CMC values used for supported surfactants.",
@@ -2504,12 +2517,16 @@ def sleep_with_progress(lash_e, total_seconds, target_time_min):
         time.sleep(final_seconds)
 
 def shake_wellplate(lash_e):
-    """Execute shake protocol only - assumes wellplate is at cytation."""
-    if not lash_e.simulate:
-        lash_e.logger.info(f"Running shake protocol: {SHAKE_WAIT_PROTOCOL}")
-        lash_e.cytation.run_protocol(SHAKE_WAIT_PROTOCOL, [0])
-    else:
-        lash_e.logger.info("Shake protocol simulated")
+    """Shake, then wait - assumes wellplate is at cytation. An older config's SHAKE_WAIT_PROTOCOL
+    file is run instead when set."""
+    if SHAKE_WAIT_PROTOCOL:
+        if not lash_e.simulate:
+            lash_e.logger.info(f"Running shake protocol: {SHAKE_WAIT_PROTOCOL}")
+            lash_e.cytation.run_protocol(SHAKE_WAIT_PROTOCOL, [0])
+        else:
+            lash_e.logger.info("Shake protocol simulated")
+    elif SHAKE_SECONDS:
+        lash_e.shake_wellplate_in_cytation(SHAKE_SECONDS, "96 WELL PLATE", wait_seconds=WAIT_AFTER_SHAKE_SECONDS or 0)
 
 def measure_turbidity_protocol_only(lash_e, well_indices, batch_recipes=None):
     """Execute turbidity measurement protocol only - assumes wellplate is at cytation."""
@@ -4510,13 +4527,15 @@ def execute_single_kinetics_sequence(sequence, dispensing_results, surfactant_a_
     lash_e.logger.info("Step 3: Shake protocol followed by post-shake measurement...")
     
     # Execute shake protocol
-    lash_e.logger.info("  Executing shake protocol (5s at 80Hz, 80% amplitude)...")
-    
-    if not simulate:
-        lash_e.cytation.run_protocol(SHAKE_PROTOCOL, [0])  # 5 second shake protocol for kinetics
-        lash_e.logger.info("  Shake protocol complete")
-    else:
-        lash_e.logger.info("  Shake protocol simulated")
+    if SHAKE_PROTOCOL:  # an older config's shake file
+        lash_e.logger.info(f"  Executing shake protocol {SHAKE_PROTOCOL}...")
+        if not simulate:
+            lash_e.cytation.run_protocol(SHAKE_PROTOCOL, [0])
+            lash_e.logger.info("  Shake protocol complete")
+        else:
+            lash_e.logger.info("  Shake protocol simulated")
+    elif KINETICS_SHAKE_SECONDS:
+        lash_e.shake_wellplate_in_cytation(KINETICS_SHAKE_SECONDS, "96 WELL PLATE")
     
     # Start kinetics timer right before post-shake measurements
     import time

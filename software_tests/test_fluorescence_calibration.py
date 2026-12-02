@@ -472,14 +472,21 @@ class FluorescenceCalibrationTests(unittest.TestCase):
                 protocol = workflow._PROTOCOLS["pyrene"][0]
                 self.assertEqual([call.args[0] for call in lash.measure_wellplate.call_args_list],
                                  [protocol] * 4)
-                first = config["SHAKE_PROTOCOL_FILE"] if enabled else None
+                first = config.get("SHAKE_SECONDS", workflow.SHAKE_SECONDS) if enabled else None
+                self.assertEqual(
+                    [call.kwargs.get("shake_seconds") for call in lash.measure_wellplate.call_args_list],
+                    [first, None, first, None])
                 self.assertEqual(
                     [call.kwargs.get("preparation_protocol") for call in lash.measure_wellplate.call_args_list],
-                    [first, None, first, None])
+                    [None] * 4)
 
-    def test_enabled_shake_requires_protocol(self):
-        with self.assertRaisesRegex(ValueError, "Set SHAKE_PROTOCOL_FILE"):
-            build_plan({**self.config, "SHAKE_BEFORE_MEASUREMENT": True, "SHAKE_PROTOCOL_FILE": ""})
+    def test_enabled_shake_needs_valid_seconds_or_a_file(self):
+        for seconds in (0, -1, 4000, "300", None):
+            with self.subTest(seconds=seconds), self.assertRaisesRegex(ValueError, "SHAKE_SECONDS"):
+                build_plan({**self.config, "SHAKE_BEFORE_MEASUREMENT": True, "SHAKE_PROTOCOL_FILE": "",
+                            "SHAKE_SECONDS": seconds})
+        self.assertEqual(workflow._shake_file({"SHAKE_PROTOCOL_FILE": " old.prt "}), "old.prt")
+        self.assertIsNone(workflow._shake_file({"SHAKE_PROTOCOL_FILE": None}))
 
     def test_two_runs_share_plate_across_reloaded_state_then_third_loads_new(self):
         state_file = self.root / "track_status.yaml"

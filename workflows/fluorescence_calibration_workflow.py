@@ -70,7 +70,8 @@ VORTEX_SECONDS = 5
 PROTOCOL_FILE = None
 RAW_CHANNELS = None
 SHAKE_BEFORE_MEASUREMENT = False
-SHAKE_PROTOCOL_FILE = r"C:\Protocols\shake_5.prt"
+SHAKE_SECONDS = 300        # shake length when SHAKE_BEFORE_MEASUREMENT (set from code, no file)
+SHAKE_PROTOCOL_FILE = None  # older configs: a shake .prt file, used instead of SHAKE_SECONDS
 TWO_RUNS_PER_PLATE = False
 
 # Pipetting calibration liquid for surfactant transfers. Deliberately NOT a
@@ -89,9 +90,11 @@ _CONFIG_KEYS = [
     "TEST_WATER", "TEST_SURFACTANT", "TEST_SOLVENT",
     "SURFACTANT_NAME", "SURFACTANT_CONCENTRATION_MM", "SURFACTANT_CMC_MM",
     "VORTEX_SECONDS", "PROTOCOL_FILE", "RAW_CHANNELS",
-    "SHAKE_BEFORE_MEASUREMENT", "SHAKE_PROTOCOL_FILE",
+    "SHAKE_BEFORE_MEASUREMENT", "SHAKE_SECONDS", "SHAKE_PROTOCOL_FILE",
     "TWO_RUNS_PER_PLATE",
 ]
+# Added 2026-12-02: saved configs without them get the defaults above.
+_OPTIONAL_CONFIG_KEYS = ("SHAKE_SECONDS",)
 
 # Planning annotations, one per _CONFIG_KEYS key (plain literals, read with ast;
 # see workflows/workflow_template.py for field meanings).
@@ -190,8 +193,10 @@ _CONFIG_DOCS = {
                      "unit": None, "affects": []},
     "SHAKE_BEFORE_MEASUREMENT": {"description": "Shake the plate before each timepoint's first read.",
                                  "unit": None, "affects": ["duration"],
-                                 "effect": "runs SHAKE_PROTOCOL_FILE once per timepoint per plate"},
-    "SHAKE_PROTOCOL_FILE": {"description": "Cytation shake protocol (.prt) used when shaking.",
+                                 "effect": "shakes SHAKE_SECONDS (or runs SHAKE_PROTOCOL_FILE) once per timepoint per plate"},
+    "SHAKE_SECONDS": {"description": "Shake length when shaking; adds a ~15 s discarded whole-plate read.",
+                      "unit": "s", "affects": ["duration"]},
+    "SHAKE_PROTOCOL_FILE": {"description": "Older configs: a Cytation shake protocol (.prt) used instead of SHAKE_SECONDS; blank = use SHAKE_SECONDS.",
                             "unit": None, "affects": ["duration"]},
     "TWO_RUNS_PER_PLATE": {"description": "Use half a plate per run so two runs share one plate.",
                            "unit": None, "affects": ["plates"],
@@ -213,6 +218,12 @@ _PROTOCOLS = {
 }
 _PLATES = {"96 WELL PLATE": (96, 12), "48 WELL PLATE": (48, 8), "24 WELL PLATE": (24, 6)}
 _STOCK_CONCENTRATIONS_UM = {"pyrene": 48.6, "nile-red": 50.0, "coumarin-6": 3.0}
+
+
+def _shake_file(c):
+    """The shake .prt an older config names, or None (then SHAKE_SECONDS is used)."""
+    path = c.get("SHAKE_PROTOCOL_FILE")
+    return path.strip() if isinstance(path, str) and path.strip() else None
 
 
 def selected_pair(config):
@@ -258,10 +269,10 @@ def build_plan(config):
         raise ValueError("SOLVENT_SOURCE_RESERVE_ML must be finite and nonnegative")
     if type(c["SHAKE_BEFORE_MEASUREMENT"]) is not bool:
         raise ValueError("SHAKE_BEFORE_MEASUREMENT must be true or false")
-    if c["SHAKE_BEFORE_MEASUREMENT"] and (
-        not isinstance(c["SHAKE_PROTOCOL_FILE"], str) or not c["SHAKE_PROTOCOL_FILE"].strip()
-    ):
-        raise ValueError("Set SHAKE_PROTOCOL_FILE when SHAKE_BEFORE_MEASUREMENT is enabled")
+    if c["SHAKE_BEFORE_MEASUREMENT"] and not _shake_file(c):
+        seconds = c.get("SHAKE_SECONDS", SHAKE_SECONDS)
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= 3600:
+            raise ValueError("SHAKE_SECONDS must be above 0 and at most 3600 when SHAKE_BEFORE_MEASUREMENT is enabled")
     pair_id, dye, solvent = selected_pair(c)
     if type(c["PREPARE_ONLY"]) is not bool:
         raise ValueError("PREPARE_ONLY must be true or false")
@@ -642,7 +653,7 @@ def execute(config=None, show_gui=True):
             # Protocol files live on the Cytation PC; simulate mode never opens them, so skip the check.
             if not c["SIMULATE"] and not Path(protocol).is_file():
                 raise ValueError(f"Set an existing, plate-matched Cytation protocol: {protocol}")
-            if c["SHAKE_BEFORE_MEASUREMENT"] and not c["SIMULATE"] and not Path(c["SHAKE_PROTOCOL_FILE"]).is_file():
+            if c["SHAKE_BEFORE_MEASUREMENT"] and _shake_file(c) and not c["SIMULATE"] and not Path(_shake_file(c)).is_file():
                 raise ValueError(f"Set an existing, plate-matched shake protocol: {c['SHAKE_PROTOCOL_FILE']}")
         if not c["SIMULATE"]:
             slack_agent.send_slack_message(
@@ -833,7 +844,10 @@ def execute(config=None, show_gui=True):
                 for read in range(1, c["MEASUREMENT_REPLICATES"] + 1):
                     read_options = {}
                     if c["SHAKE_BEFORE_MEASUREMENT"] and read == 1:
-                        read_options["preparation_protocol"] = c["SHAKE_PROTOCOL_FILE"]
+                        if _shake_file(c):
+                            read_options["preparation_protocol"] = _shake_file(c)
+                        else:
+                            read_options["shake_seconds"] = c.get("SHAKE_SECONDS", SHAKE_SECONDS)
                     raw = lash.measure_wellplate(protocol, wells.well_index.tolist(), plate_type=c["WELLPLATE_TYPE"], **read_options)
                     if raw is None:
                         if not lash.simulate:

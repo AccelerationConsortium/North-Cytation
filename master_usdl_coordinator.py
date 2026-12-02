@@ -12,6 +12,7 @@ import os
 from datetime import datetime
 import logging
 import threading
+import time
 from experiment_tracking import experiment_run_logger
 
 # Import ConfigManager for workflow config handling
@@ -19,6 +20,12 @@ try:
     from workflow_config_manager import ConfigManager
 except ImportError:
     ConfigManager = None
+
+
+def _check_wait_seconds(seconds):
+    """A wait after a shake: a number of seconds, 0 or more (0 = no wait)."""
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float, np.integer, np.floating)) or seconds < 0:
+        raise ValueError(f"Wait seconds must be 0 or more, not {seconds!r}")
 
 # ================================================================================
 # CYTATION DATA PROCESSING UTILITIES
@@ -865,24 +872,33 @@ class Lash_E:
         return plate_id
 
     #Note from OAM: The data formatting from this can be annoying. Need to think about how to handle it. 
-    def measure_wellplate(self, protocol_file_path=None, wells_to_measure=None, wellplate_index=0, plate_type=None, repeats=1, use_lid=None, safe_movement=True, preparation_protocol=None, plate_id=None, plate_setup=None):
+    def measure_wellplate(self, protocol_file_path=None, wells_to_measure=None, wellplate_index=0, plate_type=None, repeats=1, use_lid=None, safe_movement=True, preparation_protocol=None, plate_id=None, plate_setup=None, shake_seconds=None, wait_after_shake_seconds=0, shake_mode="Orbital"):
         """
         Measure a wellplate on the Cytation reader. Supports multiple protocols and replicate measurements.
         An optional preparation_protocol runs once after loading, before all reads,
         using a single well selection so a whole-plate shake is not repeated by row.
+        Or, instead of a preparation_protocol file, shake_seconds (off by default) shakes once
+        after loading, set from code (Biotek_Wrapper.shake: adds a ~15 s whole-plate read whose
+        data are discarded), then waits wait_after_shake_seconds with the plate in the reader.
         Each replicate includes all protocols, e.g.:
             rep1: fluorescence, absorbance
             rep2: fluorescence, absorbance
             ...
-        
+
         Args:
             plate_type (str): Robot's wellplate type (e.g., "96 WELL PLATE", "quartz") - used for robot movements
             use_lid (bool): Whether the wellplate has a lid (default: False)
             plate_setup (callable, optional): Procedure inspection/modification hook
                 passed to the reader for measurement protocols only.
+            shake_seconds (float, optional): shake length; None = no shake.
+            wait_after_shake_seconds (float): wait after the shake, before the reads.
+            shake_mode (str): "Orbital" (default, as shake_5.prt), "DoubleOrbital" or "Linear".
         """
         self.logger.info("Measuring wellplate %d with protocols: %s", wellplate_index, protocol_file_path)
-        
+        if shake_seconds is not None and preparation_protocol is not None:
+            raise ValueError("Give shake_seconds or preparation_protocol, not both")
+        _check_wait_seconds(wait_after_shake_seconds)
+
         plate_id, plate_type, use_lid, cytation_plate_type = self._resolve_plate(
             "pipetting_area", plate_type, use_lid, plate_id)
         if wells_to_measure is not None:
@@ -897,6 +913,9 @@ class Lash_E:
         # wrapper from repeating it for every row/group in wells_to_measure.
         if preparation_protocol is not None and not self.simulate:
             self._run_plate_protocol(preparation_protocol, [0], plate_type=cytation_plate_type)
+        if shake_seconds is not None:
+            self.shake_wellplate_in_cytation(shake_seconds, cytation_plate_type,
+                                             wait_seconds=wait_after_shake_seconds, mode=shake_mode)
 
         all_data = []
 
@@ -987,6 +1006,21 @@ class Lash_E:
             return self.cytation.run_protocol(*args, **kwargs)
         finally:
             self._cytation_reading = False
+
+    def shake_wellplate_in_cytation(self, seconds, cytation_plate_type="96 WELL PLATE", wait_seconds=0, mode="Orbital"):
+        """Shake the plate already in the Cytation for `seconds` (set from code, no .prt), then
+        wait `wait_seconds` with it still in the reader. cytation_plate_type is the reader's name
+        for the plate. Simulation logs the shake and skips the wait."""
+        _check_wait_seconds(wait_seconds)
+        self.logger.info("Shaking plate in Cytation: %s s (%s)%s", seconds, mode,
+                         f", then waiting {wait_seconds} s" if wait_seconds else "")
+        self._cytation_reading = True
+        try:
+            self.cytation.shake(seconds, plate_type=cytation_plate_type, mode=mode)
+        finally:
+            self._cytation_reading = False
+        if wait_seconds and not self.simulate:
+            time.sleep(wait_seconds)
 
     def move_wellplate(self, source, destination, expected_type=None):
         if source == "cytation_tray":

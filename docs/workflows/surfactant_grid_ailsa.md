@@ -31,7 +31,8 @@ requires a robot wellplate definition and compatible reader protocols before use
 
 `MEASUREMENT_SCHEDULE_MIN` sets elapsed minutes from the end of each dispensing
 block. The default `[0]` runs the original single measurement sequence. At
-every timepoint, each `MEASUREMENT_REPLICATES` read repeats the same shake/wait,
+every timepoint, each `MEASUREMENT_REPLICATES` read repeats the same shake/wait (5 min shake, set from
+code, then a 5 min wait),
 turbidity, then fluorescence sequence. Results include the scheduled timepoint
 and actual elapsed time. Mean tables group reads by scheduled timepoint, and
 plots and scoring are generated separately for each timepoint when there are

@@ -88,6 +88,7 @@ Liquid-handling parameters (speeds, waits, air and blowout volumes, cycles) are 
 |---|---|
 | `CarrierIn` / `CarrierOut` | Retract / extend the plate carrier |
 | `run_protocol` | Run a Gen5 protocol |
+| `shake` | Shake the plate in the reader for N seconds, set from code (no shake `.prt`). Runs the plate size's `CMC_Absorbance_<n>.prt` with a shake step first; Gen5 needs a read, so a whole-plate read (~15 s) follows and its data are discarded. Plate stays in |
 
 ### Photoreactor_Controller (`photoreactor_controller.py`)
 
@@ -183,7 +184,8 @@ A flow ends in the same state it started in: no tip held, gripper empty, and via
 | `dispense_into_vial_from_reservoir` | North_Robot | Check room > vial to clamp, uncap if needed > home arm > (weigh) > `dispense_from_reservoir_into_clamp_vial` > (analyze mass) > recap > return vial home. `return_home=False` leaves the vial capped in the clamp (then it is a unit operation). Refuses a volume that is not > 0 mL or a reservoir without carousel settings before moving | Vial home, capped; carousel home |
 | `refill_vial` | North_Robot | Top a vial up to a target volume from a specified reservoir or source vial | No tip, vials home |
 | `create_substock` | North_Robot | Add each component (reservoir additions first, then pipetted), then optionally vortex | No tip, vials home |
-| `measure_wellplate` | Lash_E | robot home > plate into Cytation > read > plate back | Plate back on deck |
+| `measure_wellplate` | Lash_E | robot home > plate into Cytation > (shake_seconds, off by default: shake, then wait_after_shake_seconds) > read > plate back | Plate back on deck |
+| `shake_wellplate_in_cytation` | Lash_E | shake the plate already in the Cytation for N seconds, then optionally wait | Plate still inside |
 | `mass_dispense_into_vial` | Lash_E | vial to clamp (if not there) > take off a closed cap (powder goes through an open cap) > robot home > dispense powder > put the cap back > return vial. Needs `initialize_p2=True`; refuses a bad mass or channel before the vial moves; returns the mass dispensed | Vial home, capped as before |
 | `run_photoreactor` | Lash_E | move vial > run reactor > return vial | Vial home |
 

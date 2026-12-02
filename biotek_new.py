@@ -26,6 +26,52 @@ import string
 import pandas as pd
 import xml.etree.ElementTree as ET
 
+# Shakes set from code (2026-12-02). Gen5 needs a read in every protocol, so a shake runs as
+# the plain absorbance file for the plate size with a shake step put in front; that read
+# covers the whole plate (a changed procedure loses runtime well selection) and its data are
+# thrown away. Default shake = what shake_5.prt did: orbital, 4 mm, fast.
+SHAKE_BASE_PROTOCOLS = {
+    "96 WELL PLATE": r"C:\Protocols\CMC_Absorbance_96.prt",
+    "48 WELL PLATE": r"C:\Protocols\CMC_Absorbance_48.prt",
+    "24 WELL PLATE": r"C:\Protocols\CMC_Absorbance_24.prt",
+}
+SHAKE_MODES = ("Orbital", "DoubleOrbital", "Linear")
+# Gen5 rejects these when settings are sent back (SetProcedure), so they are removed.
+_SET_PROCEDURE_UNSUPPORTED = ("WellSelection", "Options")
+
+
+def shake_procedure_xml(base_xml, seconds, mode="Orbital", displacement_mm=4, orbital_speed="Fast"):
+    """base_xml's procedure with one shake step first (any old shake or delay steps removed)."""
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= 3600:
+        raise ValueError(f"Shake seconds must be a number above 0 and at most 3600, not {seconds!r}")
+    if mode not in SHAKE_MODES:
+        raise ValueError(f"Shake mode must be one of {SHAKE_MODES}, not {mode!r}")
+    root = ET.fromstring(base_xml)
+    for tag in _SET_PROCEDURE_UNSUPPORTED:
+        for el in root.findall(tag):
+            root.remove(el)
+    steps = root.find("StepList")
+    if steps is None or steps.find("ReadStep") is None:
+        raise ValueError("Shake base protocol has no read step")
+    for el in list(steps):
+        if el.tag in ("ShakeStep", "DelayStep"):
+            steps.remove(el)
+    shake = ET.Element("ShakeStep")
+    ET.SubElement(shake, "Mode").text = mode
+    ET.SubElement(shake, "DurationSec").text = f"{float(seconds):.3f}"
+    ET.SubElement(shake, "DisplacementMM").text = str(displacement_mm)
+    if mode != "Linear":
+        ET.SubElement(shake, "OrbitalSpeed").text = orbital_speed
+    steps.insert(0, shake)
+    return ET.tostring(root, encoding="unicode")
+
+
+def shake_seconds_in(procedure_xml):
+    """Seconds of the first shake step in a procedure, or None."""
+    text = ET.fromstring(procedure_xml).findtext("StepList/ShakeStep/DurationSec")
+    return float(text) if text else None
+
+
 class Biotek_Wrapper:
     """
     Python wrapper for Biotek Cytation5 plate reader control.
@@ -422,6 +468,41 @@ class Biotek_Wrapper:
             return None
 
         return protocol_data
+
+    def shake(self, seconds, plate_type="96 WELL PLATE", mode="Orbital", displacement_mm=4,
+              orbital_speed="Fast"):
+        """Shake the plate in the reader for `seconds`, set from code (no shake .prt file).
+
+        Runs SHAKE_BASE_PROTOCOLS[plate_type] with a shake step put first. Gen5 needs a read in
+        every protocol, so the base file's read runs afterwards over the whole plate (~15 s) and
+        its data are discarded. The plate stays in the reader. Raises if Gen5 refuses the shake
+        or reports back a different length.
+        """
+        if plate_type not in SHAKE_BASE_PROTOCOLS:
+            raise ValueError(f"No shake base protocol for plate type {plate_type!r}")
+        base = SHAKE_BASE_PROTOCOLS[plate_type]
+        if self.simulate:
+            shake_procedure_xml("<BTIProcedure><StepList><ReadStep/></StepList></BTIProcedure>",
+                                seconds, mode, displacement_mm, orbital_speed)  # same checks as live
+            self._log('info', f"SIMULATION: shake {seconds} s ({mode}) on {plate_type}")
+            return
+        experiment = self.biotek.new_experiment(base)
+        if not experiment:
+            raise RuntimeError(f"Gen5 could not open the shake base protocol {base}")
+        plate = experiment.plates.add()
+        if not plate:
+            raise RuntimeError("Gen5 could not add a plate for the shake")
+        xml = shake_procedure_xml(plate.get_procedure(), seconds, mode, displacement_mm, orbital_speed)
+        try:  # call Gen5 directly: the driver's set_procedure logs errors and carries on
+            plate._invoke_method("SetProcedure", xml)
+        except Exception as error:
+            raise RuntimeError(f"Gen5 refused the shake settings: {error}") from error
+        got = shake_seconds_in(plate.get_procedure())
+        if got is None or abs(got - float(seconds)) > 0.001:
+            raise RuntimeError(f"Gen5 reports a {got} s shake, not the {seconds} s asked for")
+        self._log('info', f"Shaking {seconds} s ({mode}) on {plate_type}, then a discarded whole-plate read")
+        plate.keep_plate_in_after_read()
+        self.monitor_plate_read(plate)
 
     def well_index_to_label(self, index, nums_per_letter):
         """

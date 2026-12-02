@@ -232,7 +232,9 @@ _PRODUCT_VIALS = ["*_dilution_*"]
 # plate type, so each protocol exists as _24/_48/_96 copies in C:\Protocols and
 # {plate} is filled from WELLPLATE_TYPE at run time.
 _PLATE_PROTOCOL_SUFFIX = {"96 WELL PLATE": "96", "48 WELL PLATE": "48", "24 WELL PLATE": "24"}
-_SHAKE_WAIT_PROTOCOL = r"C:\Protocols\shake_5_wait_5_{plate}.prt"
+# Shake then wait before measuring, set from code (2026-12-02; was shake_5_wait_5_{plate}.prt).
+_SHAKE_SECONDS = 300
+_WAIT_AFTER_SHAKE_SECONDS = 300
 _TURBIDITY_PROTOCOL = r"C:\Protocols\CMC_Absorbance_{plate}.prt"
 
 _DYE_PROTOCOLS = {
@@ -1292,13 +1294,9 @@ def position_study_wellplate_at_track(lash_e):
 
 
 def shake_study_wellplate(lash_e):
-    """Run the configured shake protocol using the configured wellplate type."""
-    if not lash_e.simulate:
-        protocol_file = get_plate_protocol(_SHAKE_WAIT_PROTOCOL)
-        lash_e.logger.info(f"Running shake protocol: {protocol_file}")
-        lash_e.cytation.run_protocol(protocol_file, [0], plate_type=WELLPLATE_TYPE)
-    else:
-        lash_e.logger.info("Shake protocol simulated")
+    """Shake, then wait, with the plate in the Cytation (settings set from code)."""
+    get_plate_protocol("{plate}")  # same plate-type check as the read protocols
+    lash_e.shake_wellplate_in_cytation(_SHAKE_SECONDS, WELLPLATE_TYPE, wait_seconds=_WAIT_AFTER_SHAKE_SECONDS)
 
 
 def measure_dye_fluorescence_protocol_only(lash_e, well_indices, batch_recipes, dye_protocol):

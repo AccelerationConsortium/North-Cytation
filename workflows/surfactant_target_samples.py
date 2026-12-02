@@ -75,7 +75,9 @@ BATCH_SIZE = 24
 EQUILIBRATION_MIN = 0.0            # wait after each batch is dispensed, before it is read
 RANDOMIZED_ORDER = True
 RANDOMIZATION_SEED = 42
-PREPARATION_PROTOCOL_FILE = r"C:\Protocols\shake_5_wait_5.prt"  # run once before the reads; None = no shake
+SHAKE_SECONDS = 300                # shake once before each batch's reads (set from code); None or 0 = no shake
+WAIT_AFTER_SHAKE_SECONDS = 300     # then wait, plate in the reader (was the wait in shake_5_wait_5.prt)
+PREPARATION_PROTOCOL_FILE = None   # older configs: a .prt run instead of SHAKE_SECONDS / WAIT_AFTER_SHAKE_SECONDS
 MEASUREMENT_PROTOCOL_FILES = [     # read after each batch (as multidim: turbidity, then fluorescence)
     r"C:\Protocols\CMC_Absorbance_96.prt",
     r"C:\Protocols\CMC_Fluorescence_96.prt",
@@ -87,10 +89,12 @@ _CONFIG_KEYS = [
     "SIMULATE", "INPUT_VIAL_STATUS_FILE", "TARGET_FILE", "WELLPLATE_TYPE", "WELL_VOLUME_UL",
     "WELL_MIN_UL", "WELL_MAX_UL", "SUBSTOCK_VOLUME_ML", "SUBSTOCK_MIN_TRANSFER_UL", "VIAL_DEAD_ML",
     "MAX_ERROR_PCT", "SURFACTANTS", "ADDITIVES", "WATER_VIAL", "WATER_RESERVOIR", "WATER_VIAL_FILL_ML",
-    "BATCH_SIZE", "EQUILIBRATION_MIN", "RANDOMIZED_ORDER", "RANDOMIZATION_SEED", "PREPARATION_PROTOCOL_FILE",
-    "MEASUREMENT_PROTOCOL_FILES",
+    "BATCH_SIZE", "EQUILIBRATION_MIN", "RANDOMIZED_ORDER", "RANDOMIZATION_SEED", "SHAKE_SECONDS",
+    "WAIT_AFTER_SHAKE_SECONDS", "PREPARATION_PROTOCOL_FILE", "MEASUREMENT_PROTOCOL_FILES",
     "DISPENSE_ORDER", "VORTEX_SECONDS",
 ]
+# Added 2026-12-02: saved configs without them get the defaults above.
+_OPTIONAL_CONFIG_KEYS = ("SHAKE_SECONDS", "WAIT_AFTER_SHAKE_SECONDS")
 
 _CONFIG_DOCS = {
     "SIMULATE": {"description": "Run without hardware; the scheduler sets this per job.",
@@ -136,8 +140,13 @@ _CONFIG_DOCS = {
     "RANDOMIZED_ORDER": {"description": "Shuffle samples within each batch's block of wells.", "unit": None,
                          "affects": []},
     "RANDOMIZATION_SEED": {"description": "Seed for the shuffle.", "unit": None, "affects": []},
-    "PREPARATION_PROTOCOL_FILE": {"description": "Cytation protocol run once before each batch's reads "
-                                                 "(shake and wait); None for no shake.",
+    "SHAKE_SECONDS": {"description": "Shake once before each batch's reads; adds a ~15 s discarded "
+                                     "whole-plate read. None or 0 for no shake.",
+                      "unit": "s", "affects": ["duration"]},
+    "WAIT_AFTER_SHAKE_SECONDS": {"description": "Wait after the shake, plate in the reader, before the reads.",
+                                 "unit": "s", "affects": ["duration"]},
+    "PREPARATION_PROTOCOL_FILE": {"description": "Older configs: a Cytation protocol (.prt) run once before "
+                                                 "each batch's reads instead of the shake and wait; None = use them.",
                                   "unit": None, "affects": ["duration"]},
     "MEASUREMENT_PROTOCOL_FILES": {"description": "Cytation protocols read after each batch; [] for none.",
                                    "unit": None,
@@ -664,12 +673,28 @@ def raw_to_columns(raw):
     return frame.rename_axis("well_position").reset_index()
 
 
+def shake_options(c):
+    """measure_wellplate options for the shake before a batch's reads: an older config's
+    PREPARATION_PROTOCOL_FILE, else SHAKE_SECONDS then WAIT_AFTER_SHAKE_SECONDS, else none."""
+    if c.get("PREPARATION_PROTOCOL_FILE"):
+        return {"preparation_protocol": c["PREPARATION_PROTOCOL_FILE"]}
+    seconds = c.get("SHAKE_SECONDS", SHAKE_SECONDS)
+    wait = c.get("WAIT_AFTER_SHAKE_SECONDS", WAIT_AFTER_SHAKE_SECONDS) or 0
+    for name, value in (("SHAKE_SECONDS", seconds), ("WAIT_AFTER_SHAKE_SECONDS", wait)):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0):
+            raise ValueError(f"{name} must be a number of seconds, 0 or more")
+    if not seconds:
+        return {}
+    if seconds > 3600:
+        raise ValueError("SHAKE_SECONDS must be at most 3600")
+    return {"shake_seconds": seconds, "wait_after_shake_seconds": wait}
+
+
 def measure_batch(lash_e, c, wells, output_dir, plate, batch):
     if not c["MEASUREMENT_PROTOCOL_FILES"]:
         return wells.assign(read_at=None)
     raw = lash_e.measure_wellplate(list(c["MEASUREMENT_PROTOCOL_FILES"]), wells.well_index.tolist(),
-                                   plate_type=c["WELLPLATE_TYPE"],
-                                   preparation_protocol=c["PREPARATION_PROTOCOL_FILE"])
+                                   plate_type=c["WELLPLATE_TYPE"], **shake_options(c))
     read_at = datetime.now().isoformat(timespec="seconds")
     if raw is None:
         if not lash_e.simulate:
@@ -712,6 +737,7 @@ def execute(config=None, show_gui=True):
                             st.load_stocks(), list(c["SURFACTANTS"]))
         plan = build_plan(c, load_targets(c), sources, transfer_errors(c), vial_df)
         check_vials(c, plan, vial_df)
+        shake_options(c)  # checks the shake settings before anything is dispensed
         if not lash_e.simulate:
             for path in list(c["MEASUREMENT_PROTOCOL_FILES"]) + [c["PREPARATION_PROTOCOL_FILE"]] * bool(
                     c["PREPARATION_PROTOCOL_FILE"]):

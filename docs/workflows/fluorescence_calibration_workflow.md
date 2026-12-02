@@ -174,8 +174,11 @@ for each repetition; otherwise all repetitions share substocks.
 which to read it for kinetics, e.g. `[0, 10, 20]`; it must start at 0 and each
 gap must be at least `MIN_SCHEDULE_GAP_MIN` minutes. `MEASUREMENT_REPLICATES`
 repeats reads back-to-back at each scheduled timepoint. Set
-`SHAKE_BEFORE_MEASUREMENT: true` to run `SHAKE_PROTOCOL_FILE` once before the
-first read at every timepoint, in the same reader visit. It defaults to `false`.
+`SHAKE_BEFORE_MEASUREMENT: true` to shake for `SHAKE_SECONDS` (default 300) once
+before the first read at every timepoint, in the same reader visit. The shake is
+set from code and adds a ~15 s whole-plate read whose data are discarded (Gen5
+needs a read in every protocol). An older config's `SHAKE_PROTOCOL_FILE` is run
+instead when set. It defaults to `false`.
 Replicate reads do not repeat shaking. The schedule still starts when dispensing
 finishes; shake/wait duration adds to the actual read time recorded in the results.
 Choose schedule gaps that accommodate shaking and all reads. The parent
@@ -238,9 +241,8 @@ Pyrene uses the existing Ailsa `CMC_Fluorescence_96.prt` protocol and raw channe
 Coumarin-6 (485 +/-20 / 528 +/-20 nm) and Nile Red (550 / 648 nm) are placeholders
 from the requested experiment. To enable either, supply `PROTOCOL_FILE` and
 `RAW_CHANNELS` matching actual Cytation output. The workflow accepts additional
-intensity channels for exported spectra. Set `SHAKE_PROTOCOL_FILE` to a matching
-shake-only protocol; its default is `shake_5.prt` (described by the existing
-kinetics workflow as a five-second shake). Verify its settings on the Cytation PC.
+intensity channels for exported spectra. The shake (`SHAKE_SECONDS`) is orbital,
+4 mm, fast, as `shake_5.prt` was (a 5-minute shake).
 Each scheduled time starts a cycle: transfer, one shake, then measurement.
 Targets stay relative to the end of dispensing, so a cycle at 0 minutes does
 not push the 10-minute target later. If a cycle overruns the next target, the

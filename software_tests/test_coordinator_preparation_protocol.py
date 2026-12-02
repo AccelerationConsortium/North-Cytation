@@ -17,8 +17,9 @@ class PreparationProtocolTests(unittest.TestCase):
         tree = ast.parse(source.read_text(encoding="utf-8-sig"))
         cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "Lash_E")
         method = next(node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name == "measure_wellplate")
+        check = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_check_wait_seconds")
         namespace = {"pd": pd, "os": os, "np": np}
-        exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), "exec"), namespace)
+        exec(compile(ast.Module(body=[check, method], type_ignores=[]), str(source), "exec"), namespace)
         for simulate, preparation in ((False, "shake_5.prt"), (False, None), (True, "shake_5.prt")):
             with self.subTest(simulate=simulate, preparation=preparation):
                 lash = MagicMock()
