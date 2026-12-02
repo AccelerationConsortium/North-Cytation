@@ -222,7 +222,7 @@ MEASUREMENT_INTERVAL = 96    # Measure every N wells to prevent evaporation
 MIN_WELL_PIPETTE_VOLUME_UL = 10.0  # Minimum volume for well dispensing
 MAX_SURFACTANT_VOLUME_UL = 90.0   # Maximum surfactant volume per well
 
-# Shakes are set from code (2026-12-02): each adds a ~15 s discarded whole-plate read.
+# Shakes are set from code (2026-12-02): each adds a ~25 s discarded whole-plate read.
 SHAKE_SECONDS = 300                # shake before turbidity/fluorescence measurements
 WAIT_AFTER_SHAKE_SECONDS = 300     # then wait, plate in the reader
 KINETICS_SHAKE_SECONDS = 300       # the kinetics step's shake (shake_5.prt was 5 min)
@@ -388,7 +388,7 @@ _CONFIG_DOCS = {
                                    "unit": "uL", "affects": ["tips", "liquids"]},
     "MAX_SURFACTANT_VOLUME_UL": {"description": "Maximum combined surfactant volume allowed per well.",
                                   "unit": "uL", "affects": ["tips", "liquids"]},
-    "SHAKE_SECONDS": {"description": "Shake before turbidity/fluorescence measurements; adds a ~15 s discarded whole-plate read.",
+    "SHAKE_SECONDS": {"description": "Shake before turbidity/fluorescence measurements; adds a ~25 s discarded whole-plate read.",
                       "unit": "s", "affects": ["duration"]},
     "WAIT_AFTER_SHAKE_SECONDS": {"description": "Wait after that shake, plate in the reader, before measuring.",
                                  "unit": "s", "affects": ["duration"]},

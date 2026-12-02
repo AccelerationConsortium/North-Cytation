@@ -29,7 +29,8 @@ import xml.etree.ElementTree as ET
 # Shakes set from code (2026-12-02). Gen5 needs a read in every protocol, so a shake runs as
 # the plain absorbance file for the plate size with a shake step put in front; that read
 # covers the whole plate (a changed procedure loses runtime well selection) and its data are
-# thrown away. Default shake = what shake_5.prt did: orbital, 4 mm, fast.
+# thrown away. Default shake (Owen, 2026-12-02): double orbital, 3 mm, fast, as
+# Color_Matching_Peaks_96.prt; shake_5.prt was orbital 4 mm fast (mode="Orbital", displacement_mm=4).
 SHAKE_BASE_PROTOCOLS = {
     "96 WELL PLATE": r"C:\Protocols\CMC_Absorbance_96.prt",
     "48 WELL PLATE": r"C:\Protocols\CMC_Absorbance_48.prt",
@@ -40,7 +41,7 @@ SHAKE_MODES = ("Orbital", "DoubleOrbital", "Linear")
 _SET_PROCEDURE_UNSUPPORTED = ("WellSelection", "Options")
 
 
-def shake_procedure_xml(base_xml, seconds, mode="Orbital", displacement_mm=4, orbital_speed="Fast"):
+def shake_procedure_xml(base_xml, seconds, mode="DoubleOrbital", displacement_mm=3, orbital_speed="Fast"):
     """base_xml's procedure with one shake step first (any old shake or delay steps removed)."""
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= 3600:
         raise ValueError(f"Shake seconds must be a number above 0 and at most 3600, not {seconds!r}")
@@ -469,12 +470,12 @@ class Biotek_Wrapper:
 
         return protocol_data
 
-    def shake(self, seconds, plate_type="96 WELL PLATE", mode="Orbital", displacement_mm=4,
+    def shake(self, seconds, plate_type="96 WELL PLATE", mode="DoubleOrbital", displacement_mm=3,
               orbital_speed="Fast"):
         """Shake the plate in the reader for `seconds`, set from code (no shake .prt file).
 
         Runs SHAKE_BASE_PROTOCOLS[plate_type] with a shake step put first. Gen5 needs a read in
-        every protocol, so the base file's read runs afterwards over the whole plate (~15 s) and
+        every protocol, so the base file's read runs afterwards over the whole plate (~25 s) and
         its data are discarded. The plate stays in the reader. Raises if Gen5 refuses the shake
         or reports back a different length.
         """

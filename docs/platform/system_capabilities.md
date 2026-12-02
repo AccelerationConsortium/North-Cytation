@@ -23,7 +23,7 @@ System: North Robotics SDL (`Lash_E` coordinator + peripheral instruments)
 - Wellplate-based — samples must be transferred to a wellplate (polystyrene or quartz)
 - Supported plate formats: 96-well and 48-well; other formats can be configured in principle
 - Measurements are protocol-driven (`.prt` files configured in Cytation software)
-- Shaking is set from code (`measure_wellplate(shake_seconds=...)`), no shake file needed; each shake adds a ~15 s whole-plate read. Read settings (wavelengths) cannot be changed from code without losing well selection, so each read keeps its own `.prt` (tested 2026-12-02)
+- Shaking is set from code (`measure_wellplate(shake_seconds=...)`), no shake file needed; each shake adds a ~25 s whole-plate read. Read settings (wavelengths) cannot be changed from code without losing well selection, so each read keeps its own `.prt` (tested 2026-12-02)
 - Supports multiple protocols per plate read (e.g. fluorescence + absorbance in one call)
 - Supports replicate reads
 - Returns data as a pandas DataFrame with MultiIndex columns `(rep_protocol, wavelength)`

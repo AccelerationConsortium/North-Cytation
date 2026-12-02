@@ -88,7 +88,7 @@ Liquid-handling parameters (speeds, waits, air and blowout volumes, cycles) are 
 |---|---|
 | `CarrierIn` / `CarrierOut` | Retract / extend the plate carrier |
 | `run_protocol` | Run a Gen5 protocol |
-| `shake` | Shake the plate in the reader for N seconds, set from code (no shake `.prt`). Runs the plate size's `CMC_Absorbance_<n>.prt` with a shake step first; Gen5 needs a read, so a whole-plate read (~15 s) follows and its data are discarded. Plate stays in |
+| `shake` | Shake the plate in the reader for N seconds, set from code (no shake `.prt`). Runs the plate size's `CMC_Absorbance_<n>.prt` with a shake step first (default double orbital, 3 mm, fast); Gen5 needs a read, so a whole-plate read (~25 s) follows and its data are discarded. Plate stays in |
 
 ### Photoreactor_Controller (`photoreactor_controller.py`)
 

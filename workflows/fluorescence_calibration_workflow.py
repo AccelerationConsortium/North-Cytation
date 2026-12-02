@@ -194,7 +194,7 @@ _CONFIG_DOCS = {
     "SHAKE_BEFORE_MEASUREMENT": {"description": "Shake the plate before each timepoint's first read.",
                                  "unit": None, "affects": ["duration"],
                                  "effect": "shakes SHAKE_SECONDS (or runs SHAKE_PROTOCOL_FILE) once per timepoint per plate"},
-    "SHAKE_SECONDS": {"description": "Shake length when shaking; adds a ~15 s discarded whole-plate read.",
+    "SHAKE_SECONDS": {"description": "Shake length when shaking; adds a ~25 s discarded whole-plate read.",
                       "unit": "s", "affects": ["duration"]},
     "SHAKE_PROTOCOL_FILE": {"description": "Older configs: a Cytation shake protocol (.prt) used instead of SHAKE_SECONDS; blank = use SHAKE_SECONDS.",
                             "unit": None, "affects": ["duration"]},

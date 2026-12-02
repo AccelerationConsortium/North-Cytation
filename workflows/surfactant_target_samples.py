@@ -140,7 +140,7 @@ _CONFIG_DOCS = {
     "RANDOMIZED_ORDER": {"description": "Shuffle samples within each batch's block of wells.", "unit": None,
                          "affects": []},
     "RANDOMIZATION_SEED": {"description": "Seed for the shuffle.", "unit": None, "affects": []},
-    "SHAKE_SECONDS": {"description": "Shake once before each batch's reads; adds a ~15 s discarded "
+    "SHAKE_SECONDS": {"description": "Shake once before each batch's reads; adds a ~25 s discarded "
                                      "whole-plate read. None or 0 for no shake.",
                       "unit": "s", "affects": ["duration"]},
     "WAIT_AFTER_SHAKE_SECONDS": {"description": "Wait after the shake, plate in the reader, before the reads.",

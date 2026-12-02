@@ -30,14 +30,14 @@ BASE = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 </BTIProcedure>"""
 
 
-def test_shake_xml_matches_shake_5_and_drops_what_gen5_rejects():
+def test_default_shake_is_double_orbital_3mm_fast_and_drops_what_gen5_rejects():
     root = ET.fromstring(shake_procedure_xml(BASE, 300))
     assert root.find("WellSelection") is None and root.find("Options") is None
     steps = [el.tag for el in root.find("StepList")]
     assert steps == ["ShakeStep", "ReadStep"]
     shake = root.find("StepList/ShakeStep")
     assert {el.tag: el.text for el in shake} == {
-        "Mode": "Orbital", "DurationSec": "300.000", "DisplacementMM": "4", "OrbitalSpeed": "Fast"}
+        "Mode": "DoubleOrbital", "DurationSec": "300.000", "DisplacementMM": "3", "OrbitalSpeed": "Fast"}
     assert root.findtext("Labware/Name") == "96 WELL PLATE"
 
 
@@ -157,7 +157,7 @@ def test_measure_wellplate_shakes_once_before_reads():
     lash._run_plate_protocol.side_effect = lambda *a, **k: order.append("read") or pd.DataFrame({"600": [0.1]})
     _measure_wellplate()(lash, "read.prt", [0, 1], repeats=2, shake_seconds=300, wait_after_shake_seconds=60)
     assert order == ["shake", "read", "read"]
-    lash.shake_wellplate_in_cytation.assert_called_once_with(300, "48 WELL PLATE", wait_seconds=60, mode="Orbital")
+    lash.shake_wellplate_in_cytation.assert_called_once_with(300, "48 WELL PLATE", wait_seconds=60, mode="DoubleOrbital")
 
 
 def test_measure_wellplate_refuses_shake_and_file_together_before_moving():
@@ -242,5 +242,5 @@ def test_real_coordinator_shake_in_simulation_logs_and_skips_wait(monkeypatch):
     lash.simulate = False
     lash.cytation = MagicMock()
     lash.shake_wellplate_in_cytation(10, "48 WELL PLATE", wait_seconds=5)
-    lash.cytation.shake.assert_called_once_with(10, plate_type="48 WELL PLATE", mode="Orbital")
+    lash.cytation.shake.assert_called_once_with(10, plate_type="48 WELL PLATE", mode="DoubleOrbital")
     assert sleeps == [5]
