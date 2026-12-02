@@ -121,6 +121,26 @@ class MultiDyePlanTests(unittest.TestCase):
         self.assertEqual(len(result), 2 * 96)  # one row per well per read time, with turbidity merged in
         self.assertTrue(result.turbidity_600.notna().all())
 
+    def test_shake_only_before_each_batchs_first_plate_trip(self):
+        c = config(READS=["intensity", "turbidity"])
+        wells = build_plan(c)["wells"]
+        for setting, expected in ((300, 300), (0, None), (None, None)):
+            shakes = []
+
+            def read(paths, well_indices, **kwargs):
+                shakes.append(kwargs.get("shake_seconds"))
+                return None
+
+            with self.subTest(SHAKE_SECONDS=setting), tempfile.TemporaryDirectory() as folder:
+                lash = SimpleNamespace(simulate=True, logger=mock.Mock(), measure_wellplate=read)
+                workflow.measure_batch(lash, {**c, "SHAKE_SECONDS": setting}, wells, 1, read_protocols(c),
+                                       np.random.default_rng(0), Path(folder))
+                self.assertEqual(shakes, [expected] + [None] * 7)  # 4 trips at each of 2 read times
+        self.assertEqual(workflow.shake_seconds({}), workflow.SHAKE_SECONDS)  # older configs: default
+        for bad in (-1, 4000, "300", True):
+            with self.assertRaises(ValueError):
+                workflow.shake_seconds({"SHAKE_SECONDS": bad})
+
     def test_unknown_read_and_missing_plate_size_are_refused(self):
         with self.assertRaisesRegex(ValueError, "no dye in this run"):
             build_plan(config(READS=["intensity", "nonsense"]))

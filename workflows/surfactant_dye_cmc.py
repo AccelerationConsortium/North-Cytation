@@ -135,6 +135,9 @@ BATCH_SCHEDULES_MIN = [[0], [0, 60, 120, 240, 480, 720, 960]]
 # (intensity, absorbance, fluorescence_spectrum, absorbance_spectrum), plate reads such as
 # turbidity, or a protocol entry's name to pin one version (as here, the 10 nm / 5 nm scans).
 READS = ["intensity", "absorbance", "coumarin6_fl_spectrum_10nm", "coumarin6_abs_spectrum_5nm"]
+# Shake the plate in the Cytation before the first read of each batch (set from code: double
+# orbital, 3 mm, fast; adds a ~25 s discarded whole-plate read). 0 or None = no shake.
+SHAKE_SECONDS = 300
 
 DISPENSE_ORDER = ["dye", "water", "surfactant", "solvent"]
 # Waits between components, per batch: [{"batch": 2, "after": "dye", "minutes": 30}]
@@ -151,7 +154,7 @@ _CONFIG_KEYS = [
     "DYES", "DYE_SOLVENT", "DYE_SOLVENT_VIAL", "SOLVENT_REFILL_VIAL",
     "WATER_VIAL",
     "TOTAL_VOLUME_UL", "DYE_VOLUME_UL", "DYE_SOLVENT_EVAPORATES",
-    "BLOCKS", "BATCH_SCHEDULES_MIN", "READS",
+    "BLOCKS", "BATCH_SCHEDULES_MIN", "READS", "SHAKE_SECONDS",
     "DISPENSE_ORDER", "DISPENSE_PAUSES",
 ]
 
@@ -226,6 +229,10 @@ _CONFIG_DOCS = {
                                        "The wait starts after the last well gets that component.",
                         "unit": "min", "affects": ["duration"],
                         "effect": "each pause adds its minutes to the batch, before the first read"},
+    "SHAKE_SECONDS": {"description": "Shake before the first read of each batch (double orbital, 3 mm, fast); "
+                                     "0 for no shake. Adds a ~25 s discarded whole-plate read.",
+                      "unit": "s", "affects": ["duration"],
+                      "effect": "once per batch, in the batch's first plate trip"},
 }
 
 # Substocks this workflow makes: <SURFACTANT>_sub_<n>, dye_sub_<n>.
@@ -249,8 +256,19 @@ _OTHER_DYE = "other_dye"  # planner component for other dyes' sources while one 
 _FIXED = ("SURFACTANT_PREFERRED_MIN_UL", "STOCK_REFILL_TO_ML", "STOCK_REFILL_BELOW_ML", "WATER_VIAL_FILL_ML", "WATER_RESERVOIR", "SUBSTOCK_MIN_TRANSFER_UL", "SURFACTANT_SUBSTOCK_ML", "SURFACTANT_SUBSTOCK_REFILL_ML", "DYE_SUBSTOCK_ML", "DYE_SUBSTOCK_REFILL_ML", "STOCK_RESERVE_ML", "SUBSTOCK_MAX_AGE_HOURS", "VORTEX_SECONDS", "RANDOMIZED_ORDER", "RANDOMIZATION_SEED", "PLATE_KIND")
 
 
-# The scheduler keeps these when a config gives them (workflow_config_manager).
-_OPTIONAL_CONFIG_KEYS = _FIXED
+# The scheduler keeps these when a config gives them (workflow_config_manager). SHAKE_SECONDS
+# (added 2026-12-02) is also a normal setting; saved configs without it get the default.
+_OPTIONAL_CONFIG_KEYS = _FIXED + ("SHAKE_SECONDS",)
+
+
+def shake_seconds(c):
+    """Seconds to shake before each batch's first read, or None for no shake."""
+    seconds = c.get("SHAKE_SECONDS", SHAKE_SECONDS)
+    if seconds is None or seconds == 0:
+        return None
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= 3600:
+        raise ValueError("SHAKE_SECONDS must be 0 (no shake) or up to 3600 seconds")
+    return seconds
 
 
 def _fixed(c, key):
@@ -593,6 +611,7 @@ def validate_config(c):
             raise ValueError("Each BATCH_SCHEDULES_MIN list must start at 0 and increase")
     validate_blocks(c)
     validate_pauses(c)
+    shake_seconds(c)
     validate_refill_vials(c)
     if _fixed(c, "PLATE_KIND") not in ("fluorescence", "clear"):
         raise ValueError("PLATE_KIND must be fluorescence (black, clear bottom) or clear")
@@ -1388,14 +1407,21 @@ def measure_batch(lash_e, c, wells, batch, reads, rng, output_dir, earlier=None)
     reads: read_protocols(c) ({dye: reads}, one plate trip per dye with only that dye's
     wells), or one list of reads for every well."""
     from workflows.helpers._planning_markers import mark_clock_start, mark_wait_until
+    from workflows.helpers._planning_markers import mark_wait
     groups = dict(reads) if isinstance(reads, dict) else {None: reads}
     plate_reads = groups.pop(PLATE_READS, [])
     results = []
+    shake_first = [shake_seconds(c)]  # used by the batch's first plate trip only
 
     def read_parts(group_wells, group_reads, dye, minutes, read_at_holder):
         """One plate trip: (endpoint columns per well, or None); spectra are saved directly."""
+        shake = shake_first.pop() if shake_first else None
+        options = {"shake_seconds": shake} if shake else {}
+        if shake:
+            lash_e.logger.info(f"Batch {batch}: shaking {shake:g} s before the first read")
+            mark_wait(lash_e.logger, f"batch{batch}_shake", shake + 25)  # shake + discarded read, for estimates
         raw = lash_e.measure_wellplate([r[1] for r in group_reads], group_wells.well_index.tolist(),
-                                       plate_type=c["WELLPLATE_TYPE"])
+                                       plate_type=c["WELLPLATE_TYPE"], **options)
         read_at_holder.append(datetime.now().isoformat(timespec="seconds"))
         merged = group_wells[["well_position"]].copy()
         for label, path, kind, *rest in group_reads:
