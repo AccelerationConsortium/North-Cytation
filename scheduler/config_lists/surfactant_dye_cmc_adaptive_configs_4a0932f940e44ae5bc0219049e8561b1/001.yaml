@@ -1,0 +1,86 @@
+# Workflow Configuration File
+# Generated: 2026-12-02 16:21:50
+# Workflow: e05c8fe9922d4fdeb563e450183328a0_draft_1e036604a35446d6a9f67664babbf870
+#
+# Edit this file to customize workflow behavior.
+# Changes will be loaded automatically on next run.
+#
+
+SURFACTANT: SDS
+SURFACTANT_STOCK_VIAL: SDS_stock
+SURFACTANT_REFILL_VIAL:
+- SDS_refill_1
+SURFACTANT_CMC_MM: null
+DYES:
+- dye: coumarin-6
+  stock_vial: coumarin6_stock
+- dye: pyrene
+  stock_vial: pyrene_stock
+- dye: nile-red
+  stock_vial: nilered_stock
+INPUT_VIAL_STATUS_FILE: status/surfactant_dye_cmc_3dye_vials.csv
+BLOCKS:
+- name: round1
+  batch: 1
+  matrix: water
+  replicates: 1
+  dyes:
+  - pyrene
+  surfactant_from_top:
+    levels: 12
+    decades: 5
+  dye_uM:
+  - 0.5
+- name: round2
+  batch: 2
+  matrix: water
+  replicates: 2
+  surfactant_from_round:
+    block: round1
+    levels: 12
+  dye_uM:
+  - 0.5
+- name: blank
+  batch: 2
+  matrix: water
+  replicates: 1
+  surfactant_from_top:
+    levels: 1
+    zero: true
+  dye_uM:
+  - 0.0
+READS:
+- intensity
+- fluorescence_spectrum
+SHAKE_SECONDS: 300
+BATCH_SCHEDULES_MIN:
+- - 0
+- - 0
+  - 60
+  - 120
+  - 240
+  - 480
+  - 720
+DISPENSE_ORDER:
+- dye
+- water
+- surfactant
+- solvent
+DISPENSE_PAUSES:
+- batch: 1
+  after: dye
+  minutes: 60
+- batch: 2
+  after: dye
+  minutes: 60
+SIMULATE: true
+WELLPLATE_TYPE: 96 WELL PLATE
+WATER_VIAL: water
+TOTAL_VOLUME_UL: 200.0
+DYE_VOLUME_UL: 10.0
+DYE_SOLVENT: ethanol
+DYE_SOLVENT_VIAL: ethanol
+SOLVENT_REFILL_VIAL:
+- ethanol_refill
+DYE_SOLVENT_EVAPORATES: true
+SURFACTANT_PREFERRED_MIN_UL: 40.0

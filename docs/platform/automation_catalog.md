@@ -185,6 +185,7 @@ A flow ends in the same state it started in: no tip held, gripper empty, and via
 | `refill_vial` | North_Robot | Top a vial up to a target volume from a specified reservoir or source vial | No tip, vials home |
 | `create_substock` | North_Robot | Add each component (reservoir additions first, then pipetted), then optionally vortex | No tip, vials home |
 | `measure_wellplate` | Lash_E | robot home > plate into Cytation > (shake_seconds, off by default: shake, then wait_after_shake_seconds) > read > plate back | Plate back on deck |
+| `image_wellplate` | Lash_E | robot home > plate into Cytation > one imaging read of all the wells (any well list) > plate back > find the folder Gen5 saved the TIFFs in (`image_folder` in `measurements.yaml`). Corrected color images and camera absorbance: `tools/cytation_color_images.py` | Plate back on deck |
 | `shake_wellplate_in_cytation` | Lash_E | shake the plate already in the Cytation for N seconds, then optionally wait | Plate still inside |
 | `mass_dispense_into_vial` | Lash_E | vial to clamp (if not there) > take off a closed cap (powder goes through an open cap) > robot home > dispense powder > put the cap back > return vial. Needs `initialize_p2=True`; refuses a bad mass or channel before the vial moves; returns the mass dispensed | Vial home, capped as before |
 | `run_photoreactor` | Lash_E | move vial > run reactor > return vial | Vial home |

@@ -470,6 +470,23 @@ class Biotek_Wrapper:
 
         return protocol_data
 
+    def run_image_protocol(self, protocol_path, wells):
+        """Image the given wells (labels, e.g. ['A1', 'B7']) in ONE read with an imaging protocol.
+
+        Unlike run_protocol, wells are not split into row groups: Gen5 images any well list in one
+        read (tested 2026-12-02: 9 scattered wells in 61 s vs 34 s per well read separately).
+        Gen5 saves the images itself, in its image folder (robot_state/measurements.yaml image_folder);
+        nothing is returned. Simulation does nothing.
+        """
+        if self.simulate:
+            return None
+        experiment = self.biotek.new_experiment(protocol_path)
+        if not experiment:
+            raise RuntimeError(f"Failed to create experiment from imaging protocol {protocol_path}")
+        plate = experiment.plates.add()
+        self.run_plate(plate, list(wells), prot_type="image")
+        return None
+
     def shake(self, seconds, plate_type="96 WELL PLATE", mode="DoubleOrbital", displacement_mm=3,
               orbital_speed="Fast"):
         """Shake the plate in the reader for `seconds`, set from code (no shake .prt file).

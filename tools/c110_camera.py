@@ -15,7 +15,11 @@ def capture_photo(path, camera_folder, timeout=20):
         sys.path.insert(0, folder)
     from camera_frame_capture import C110FrameCapture
 
-    frames = C110FrameCapture().capture_frames(count=1, timeout=timeout)
+    camera = C110FrameCapture()
+    try:
+        frames = camera.capture_frames(count=1, timeout=timeout)
+    except Exception as error:
+        raise RuntimeError(_capture_failure_advice(camera.rtsp_url, error)) from error
     if len(frames) != 1:
         raise RuntimeError("Camera did not return exactly one frame")
     path = Path(path)
@@ -23,6 +27,28 @@ def capture_photo(path, camera_folder, timeout=20):
     if not cv2.imwrite(str(path), frames[0]):
         raise OSError(f"Could not save captured frame to {path}")
     return path
+
+
+def _capture_failure_advice(rtsp_url, error):
+    """Say in plain words what to do when the C110 sent no frame.
+    The C110 often stays off the network after its Wi-Fi drops (e.g. the PC hosting
+    the hotspot restarted) until it is power-cycled."""
+    import socket
+    from urllib.parse import urlsplit
+
+    url = urlsplit(rtsp_url)
+    host, port = url.hostname, url.port or 554
+    try:
+        with socket.create_connection((host, port), timeout=3):
+            on_network = True
+    except OSError:
+        on_network = False
+    fix = ("Unplug the C110 camera, wait 10 s, plug it back in, wait about a minute, "
+           "then recheck.")
+    if not on_network:
+        return (f"The deck camera (C110, {host}) is not on the network. {fix} "
+                f"If it still fails, check the PC's Mobile hotspot is on.")
+    return f"The deck camera (C110, {host}) is on the network but sent no picture ({error}). {fix}"
 
 
 def detect_photo(path, detection_url, timeout=60):

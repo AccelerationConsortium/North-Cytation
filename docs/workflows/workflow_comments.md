@@ -141,11 +141,15 @@ Restore the corresponding config along with its workflow if bringing it back
 into use. Vial CSVs were not moved. Test, calibration, and retained-workflow
 configs remain in their original locations.
 
+- `amine_protonation_workflow.yaml`
+- `amine_protonation_workflow_SPmodified.yaml`
+- `calibration_vials_short_mass_validation.yaml`
 - `color_mixing.yaml`
-- `enhanced_SP_arm_position_program_v1.1_xy_coordinate_system.yaml`
 - `glycerol_dispense_baseline.yaml`
 - `ilya_workflow_v2.yaml`
 - `mof_synthesis_workflow.yaml`
-- `peroxide_serena_v3.yaml` (belongs to the old peroxide workflow)
-- `polymer_dye_kinetics_workflow.yaml`
+- `mof_synthesis_workflow_concurrent.yaml`
+- `mof_synthesis_workflow_multiple.yaml`
+- `safe_position_pipetting_test.yaml`
+- `sands_workflow_SP.yaml`
 - `surfactant_grid_replay.yaml`

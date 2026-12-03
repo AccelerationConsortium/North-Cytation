@@ -1,5 +1,14 @@
 # Changelog
 
+## [2026-12-02] - Color Matching: Camera Pick and Random Targets
+
+- `color_matching_bo` ends with one Cytation color bright-field imaging read of the targets, blanks
+  and each target's 3 closest wells; the camera picks the final match (absorbance best if no images).
+  Corrected images, camera readings and `image_figure.png` are saved with the run and posted to Slack.
+- `TARGET_COMPOSITIONS: random` (now the default) draws new target recipes every run.
+- New flow `Lash_E.image_wellplate` (any well list in one imaging read, ~25 s + 3 s per well) and
+  `tools/cytation_color_images.py` (exposure and flat-field correction, camera absorbance, figures).
+
 ## [2026-11-23] - Forced-Parameter Pipetting
 
 - New workflow `forced_parameter_pipetting`: pipettes rows of liquid, volume and a full parameter

@@ -12,9 +12,19 @@ from recommenders import color_matching_bo_recommender as rec
 from workflows import color_matching_bo as wf
 
 
+FIXED_TARGETS = [
+    {"red": 30, "yellow": 40, "blue": 0},
+    {"red": 0, "yellow": 35, "blue": 15},
+    {"red": 25, "yellow": 0, "blue": 20},
+    {"red": 20, "yellow": 25, "blue": 10},
+]
+
+
 @pytest.fixture
 def c():
-    return copy.deepcopy({k: getattr(wf, k) for k in wf._CONFIG_KEYS})
+    settings = copy.deepcopy({k: getattr(wf, k) for k in wf._CONFIG_KEYS})
+    settings["TARGET_COMPOSITIONS"] = copy.deepcopy(FIXED_TARGETS)  # most tests need known targets
+    return settings
 
 
 def _measured(c, noise=0.0, seed=1):
@@ -106,15 +116,21 @@ def test_default_settings_pass(c):
     ({"N_TARGETS": 3}, "N_TARGETS is 3"),
     ({"BLANK_WELLS": ["E1", "F1", "G1"]}, "1 or 2 wells"),
     ({"BLANK_WELLS": ["A1"]}, "all be different"),
-    ({"TARGET_COMPOSITIONS": [{"red": 32, "yellow": 40, "blue": 0}] + wf.TARGET_COMPOSITIONS[1:]},
+    ({"TARGET_COMPOSITIONS": [{"red": 32, "yellow": 40, "blue": 0}] + FIXED_TARGETS[1:]},
      "not a multiple of 5"),
-    ({"TARGET_COMPOSITIONS": [{"red": 200, "yellow": 40, "blue": 15}] + wf.TARGET_COMPOSITIONS[1:]},
+    ({"TARGET_COMPOSITIONS": [{"red": 200, "yellow": 40, "blue": 15}] + FIXED_TARGETS[1:]},
      "> well volume"),
-    ({"TARGET_COMPOSITIONS": [{"red": 30, "yellow": 40}] + wf.TARGET_COMPOSITIONS[1:]}, "no volume for blue"),
-    ({"TARGET_COMPOSITIONS": wf.TARGET_COMPOSITIONS[:2]}, "one TARGET_COMPOSITIONS entry per target"),
+    ({"TARGET_COMPOSITIONS": [{"red": 30, "yellow": 40}] + FIXED_TARGETS[1:]}, "no volume for blue"),
+    ({"TARGET_COMPOSITIONS": FIXED_TARGETS[:2]}, "one TARGET_COMPOSITIONS entry per target"),
     ({"REREAD_TARGETS": "sometimes"}, "REREAD_TARGETS"),
     ({"DISPENSE_STEP_UL": 0}, "DISPENSE_STEP_UL"),
     ({"BATCH_SIZE": 0}, "BATCH_SIZE"),
+    ({"IMAGE_TOP_N": 0}, "IMAGE_TOP_N"),
+    ({"IMAGE_PROTOCOL_FILE": ""}, "IMAGE_PROTOCOL_FILE"),
+    ({"TARGET_COMPOSITIONS": "random", "MAKE_TARGETS": False}, "needs MAKE_TARGETS true"),
+    ({"TARGET_COMPOSITIONS": "random", "RANDOM_TARGET_TOTAL_UL": [80, 40]}, "RANDOM_TARGET_TOTAL_UL"),
+    ({"TARGET_COMPOSITIONS": "random", "RANDOM_TARGET_TOTAL_UL": [41, 44]}, "no multiple"),
+    ({"TARGET_COMPOSITIONS": "random", "RANDOM_TARGET_SEED": 1.5}, "RANDOM_TARGET_SEED"),
 ])
 def test_setup_check_rejects(c, change, message):
     c.update(copy.deepcopy(change))
@@ -317,4 +333,124 @@ def test_model_rejects_missing_absorbance():
 def test_plot_written(tmp_path, c):
     history = [{"sample_wells": 8, "T1": 0.9, "T2": 0.5}, {"sample_wells": 12, "T1": 0.04, "T2": 0.0}]
     path = wf.plot_history(history, c["MATCH_THRESHOLD_AU"], tmp_path / "p.png")
+    assert path.stat().st_size > 1000
+
+
+# ---------------------------------------------------------------- random targets
+
+def test_random_targets_on_grid_in_range_and_different(c):
+    c["TARGET_COMPOSITIONS"] = "random"
+    wf.validate_settings(c)
+    made = wf.with_targets(c, np.random.default_rng(3))["TARGET_COMPOSITIONS"]
+    assert len(made) == c["N_TARGETS"]
+    assert len({tuple(sorted(m.items())) for m in made}) == len(made)
+    for comp in made:
+        assert set(comp) == set(wf.dye_names(c))
+        assert all(v % c["DISPENSE_STEP_UL"] == 0 and v >= 0 for v in comp.values())
+        assert 40 <= sum(comp.values()) <= 80
+    assert c["TARGET_COMPOSITIONS"] == "random"  # the settings dict itself is not changed
+
+
+def test_random_targets_repeat_with_seed_and_fixed_targets_pass_through(c):
+    fixed = wf.with_targets(c, np.random.default_rng(0))
+    assert fixed is c
+    c["TARGET_COMPOSITIONS"] = "random"
+    a = wf.with_targets(c, np.random.default_rng(7))["TARGET_COMPOSITIONS"]
+    b = wf.with_targets(c, np.random.default_rng(7))["TARGET_COMPOSITIONS"]
+    assert a == b
+
+
+def test_random_targets_impossible_fails_loudly(c):
+    c.update(TARGET_COMPOSITIONS="random", RANDOM_TARGET_TOTAL_UL=[5, 5], N_TARGETS=4)
+    with pytest.raises(ValueError, match="different random targets"):
+        wf.random_target_compositions(c, np.random.default_rng(0))  # only 3 one-step recipes exist
+
+
+# ---------------------------------------------------------------- final images and camera pick
+
+def _fake_images(wells, cam_by_well):
+    t = np.ones((4, 4, 3))
+    return {w: {"transmittance": t, "camera_abs": list(v), "exposure": []} for w, v in cam_by_well.items()}
+
+
+def test_candidates_and_wells_to_image(c):
+    wells = _measured(c, noise=0.0)
+    c["IMAGE_TOP_N"] = 2
+    cand = wf.image_candidates(wells, c)
+    assert set(cand) == {"T1", "T2", "T3", "T4"} and all(len(v) == 2 for v in cand.values())
+    for t, ws in cand.items():
+        d = wells.set_index("well").loc[ws, f"dist_{t}"].tolist()
+        assert d == sorted(d)
+    indices = wf.wells_to_image(wells, cand)
+    labels = {wf.well_label(i) for i in indices}
+    assert set(c["TARGET_WELLS"]) | set(c["BLANK_WELLS"]) <= labels
+    assert indices == sorted(set(indices))
+
+
+def test_camera_picks_smallest_camera_distance(c):
+    wells = _measured(c, noise=0.0)
+    cand = wf.image_candidates(wells, {**c, "IMAGE_TOP_N": 2})
+    first, second = cand["T1"]
+    cams = {w: (0.5, 0.5, 0.5) for w in wells["well"]}
+    cams["A1"] = (0.1, 0.2, 0.3)          # T1 target
+    cams[first] = (0.2, 0.2, 0.3)         # absorbance best, camera 0.1 away
+    cams[second] = (0.1, 0.21, 0.3)       # camera 0.01 away -> camera pick
+    wells = wf.add_camera_results(wells, _fake_images(wells, cams), c)
+    status = wf.target_status(wells, c)
+    summary = wf.final_summary(status, wells, c, cand, "camera").set_index("target")
+    assert summary.at["T1", "absorbance_best_well"] == first
+    assert summary.at["T1", "picked_well"] == second
+    assert summary.at["T1", "picked_camera_distance_au"] == pytest.approx(0.01)
+    assert summary.at["T1", "pick_method"] == "camera"
+    assert summary.at["T1", "target_recipe"].startswith("red 30, yellow 40, blue 0")
+
+
+def test_without_images_absorbance_best_is_the_pick(c):
+    wells = _measured(c, noise=0.0)
+    summary = wf.final_summary(wf.target_status(wells, c), wells, c, None, "absorbance (simulation: no images)")
+    assert (summary["picked_well"] == summary["absorbance_best_well"]).all()
+    assert summary["picked_camera_distance_au"].isna().all()
+
+
+def test_target_without_camera_reading_fails_loudly(c):
+    wells = _measured(c, noise=0.0)
+    with pytest.raises(ValueError, match="no camera reading"):
+        wf.add_camera_results(wells, {}, c)
+
+
+def test_simulation_imaging_keeps_absorbance_pick(c, tmp_path):
+    calls = []
+    lash_e = SimpleNamespace(simulate=True, image_wellplate=lambda *a, **k: calls.append(a) or None,
+                             logger=SimpleNamespace(info=lambda *a: None, error=lambda *a: None, warning=lambda *a: None))
+    wells = _measured(c, noise=0.0)
+    out, cand, method, images = wf.image_and_pick(lash_e, c, wells, tmp_path)
+    assert calls and cand is None and images is None and method.startswith("absorbance (simulation")
+
+
+def test_missing_images_fall_back_to_absorbance(c, tmp_path):
+    def no_images(*a, **k):
+        raise FileNotFoundError("No new image folder")
+    lash_e = SimpleNamespace(simulate=False, image_wellplate=no_images,
+                             logger=SimpleNamespace(info=lambda *a: None, error=lambda *a: None, warning=lambda *a: None))
+    out, cand, method, images = wf.image_and_pick(lash_e, c, _measured(c, noise=0.0), tmp_path)
+    assert cand is None and method.startswith("absorbance (imaging failed")
+
+
+def test_reader_error_during_imaging_is_not_caught(c, tmp_path):
+    def reader_error(*a, **k):
+        raise RuntimeError("Plate read error encountered")
+    lash_e = SimpleNamespace(simulate=False, image_wellplate=reader_error,
+                             logger=SimpleNamespace(info=lambda *a: None, error=lambda *a: None, warning=lambda *a: None))
+    with pytest.raises(RuntimeError):
+        wf.image_and_pick(lash_e, c, _measured(c, noise=0.0), tmp_path)
+
+
+def test_image_figure_written(c, tmp_path):
+    wells = _measured(c, noise=0.0)
+    cand = wf.image_candidates(wells, {**c, "IMAGE_TOP_N": 2})
+    cams = {w: (0.1, 0.1, 0.1) for w in wells["well"]}
+    images = _fake_images(wells, cams)
+    wells = wf.add_camera_results(wells, images, c)
+    summary = wf.final_summary(wf.target_status(wells, c), wells, c, cand, "camera")
+    path = wf.image_figure(summary, wells, images, c, tmp_path / "fig.png")
     assert path.stat().st_size > 1000

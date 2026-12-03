@@ -52,7 +52,7 @@ BLOCKS:
 # ----------------------------------------------------------------------------
 # Reads and timing
 # ----------------------------------------------------------------------------
-READS: [intensity]                                   # each dye's intensity read (measurements.yaml)
+READS: [intensity, fluorescence_spectrum]         # each dye's intensity read and emission spectrum (measurements.yaml)
 BATCH_SCHEDULES_MIN: [[0], [0, 60, 120, 240, 480, 720, 960]]   # minutes: round 1, round 2
 DISPENSE_ORDER: [dye, water, surfactant, solvent]
 DISPENSE_PAUSES: [{batch: 1, after: dye, minutes: 60}, {batch: 2, after: dye, minutes: 60}]  # let the ethanol evaporate
@@ -64,7 +64,7 @@ SIMULATE: true                   # the scheduler sets this per job
 WELLPLATE_TYPE: 96 WELL PLATE
 WATER_VIAL: water
 TOTAL_VOLUME_UL: 200.0           # water + surfactant per well (the dye's ethanol evaporates)
-DYE_VOLUME_UL: 25.0              # dye solution per well
+DYE_VOLUME_UL: 10.0              # dye solution per well
 DYE_SOLVENT: ethanol
 DYE_SOLVENT_VIAL: ethanol
 SOLVENT_REFILL_VIAL: [ethanol_refill]

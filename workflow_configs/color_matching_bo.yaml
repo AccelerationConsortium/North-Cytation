@@ -4,11 +4,11 @@ MEASUREMENT_PROTOCOL_FILE: C:\Protocols\Color_Matching_Peaks_96.prt
 DYES:
 - name: red
   vial: red_dye
-  peak_nm: 504
+  peak_nm: 500
   liquid: water
 - name: yellow
   vial: yellow_dye
-  peak_nm: 427
+  peak_nm: 425
   liquid: water
 - name: blue
   vial: blue_dye
@@ -26,19 +26,11 @@ TARGET_WELLS:
 - C1
 - D1
 MAKE_TARGETS: true
-TARGET_COMPOSITIONS:
-- red: 30
-  yellow: 40
-  blue: 0
-- red: 0
-  yellow: 35
-  blue: 15
-- red: 25
-  yellow: 0
-  blue: 20
-- red: 20
-  yellow: 25
-  blue: 10
+TARGET_COMPOSITIONS: random
+RANDOM_TARGET_TOTAL_UL:
+- 40
+- 80
+RANDOM_TARGET_SEED: null
 BLANK_WELLS:
 - E1
 - F1
@@ -50,17 +42,19 @@ MATCH_THRESHOLD_AU: 0.05
 MAX_SEARCH_WELLS: 22
 REREAD_TARGETS: at_end
 EXPLORATION_BETA: 1.0
+IMAGE_PROTOCOL_FILE: C:\Protocols\Color_Matching_Image_96.prt
+IMAGE_TOP_N: 3
 SIM_ABS_PER_UL:
   red:
-    427: 0.002
-    504: 0.01
-    630: 0.0002
+    425: 0.003
+    500: 0.0095
+    630: 0.00004
   yellow:
-    427: 0.01
-    504: 0.003
+    425: 0.0065
+    500: 0.00035
     630: 0.0
   blue:
-    427: 0.0005
-    504: 0.001
-    630: 0.012
+    425: 0.00032
+    500: 0.00009
+    630: 0.0079
 SIM_NOISE_AU: 0.003

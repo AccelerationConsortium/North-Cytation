@@ -3,11 +3,32 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from analysis.surfactant_dye_cmc_analysis import (binding_model, boltzmann, dye_matrix, fit_cmc, fit_sigmoid,
-                                                  stock_check)
+from analysis.surfactant_dye_cmc_analysis import (binding_model, block_roles, boltzmann, cmc_by_time, dye_matrix,
+                                                  fit_cmc, fit_sigmoid, stock_check)
 
 
 class SurfactantDyeCmcAnalysisTests(unittest.TestCase):
+    def test_block_roles_from_contents_not_names(self):
+        rows = []
+        def add(block, matrix, surfactant, dyes):
+            rows.extend(dict(block=block, matrix=matrix, surfactant_mM=s, dye_uM=d) for s in surfactant for d in dyes)
+        add("stock_check", "solvent", [0.0], [0.0, 1.0, 4.0])
+        add("round1", "water", [0.0, 1, 2, 4, 8, 16], [0.5])
+        add("round2", "water", [0.0, 5, 6, 7, 8, 9, 10], [0.5])
+        add("dye_matrix", "water", [0.0, 8.0], [0.0, 1.0, 4.0])
+        add("blank", "water", [0.0, 30.0], [0.0])
+        self.assertEqual(block_roles(pd.DataFrame(rows)),
+                         {"stock_check": "stock_check", "round1": "cmc", "round2": "cmc",
+                          "dye_matrix": "dye_matrix", "blank": "blank"})
+
+    def test_cmc_fit_without_guess_starts_from_sigmoid(self):
+        s = np.repeat([0, 2, 5, 7, 7.6, 8, 8.4, 8.8, 9.5, 10, 11, 16, 22, 32], 3).astype(float)
+        y = binding_model(s, 150, 2200, 8.0, 1.5, 0.05)
+        results = pd.DataFrame(dict(block="round2", timepoint_min=0, surfactant_mM=s, f=y))
+        fit = cmc_by_time(results, "f", None, "round2").iloc[0]
+        self.assertEqual(fit.block, "round2")
+        self.assertAlmostEqual(fit.cmc_mM, 8.0, delta=0.2)
+
     def test_fit_recovers_cmc_and_k(self):
         s = np.repeat([0, 2, 5, 7, 7.6, 8, 8.4, 8.8, 9.5, 10, 11, 16, 22, 32], 3).astype(float)
         rng = np.random.default_rng(1)

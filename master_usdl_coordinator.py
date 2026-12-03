@@ -1000,6 +1000,46 @@ class Lash_E:
         self.photoreactor.run_photoreactor(target_rpm,duration,intensity,reactor_num)
         self.nr_robot.return_vial_home(vial_index)
 
+    def image_wellplate(self, protocol_file_path, wells_to_measure, wellplate_index=0, plate_type=None,
+                        use_lid=None, safe_movement=True, plate_id=None):
+        """Image wells on the Cytation in one read; returns the folder Gen5 saved the images in.
+
+        wells_to_measure: 0-based well indices. The plate goes to the reader and back as in
+        measure_wellplate. Gen5 writes one TIFF per color channel per well under the image folder in
+        robot_state/measurements.yaml; this finds the new read's folder (FileNotFoundError if absent).
+        Simulation moves the plate and returns None (no images).
+        """
+        from tools.cytation_color_images import find_read_folder
+        from workflows.helpers import measurements
+        self.logger.info("Imaging wellplate %d with protocol: %s", wellplate_index, protocol_file_path)
+        plate_id, plate_type, use_lid, cytation_plate_type = self._resolve_plate(
+            "pipetting_area", plate_type, use_lid, plate_id)
+        count = self.nr_track.inventory.definitions[plate_type]["num_wells"]
+        wells_to_measure = list(wells_to_measure)
+        if not wells_to_measure or any(isinstance(w, bool) or not isinstance(w, (int, np.integer))
+                                       or not 0 <= w < count for w in wells_to_measure):
+            raise ValueError(f"Invalid wells for plate {plate_id} ({plate_type})")
+        columns = {96: 12, 48: 8, 24: 6}[count]
+        labels = [self.cytation.well_index_to_label(w, columns) for w in wells_to_measure]
+        self.nr_robot.move_home()
+        self.move_wellplate_to_cytation(wellplate_index, plate_type=plate_type, use_lid=use_lid,
+                                        safe_movement=safe_movement, plate_id=plate_id)
+        started = time.time()
+        if not self.simulate:
+            self._cytation_reading = True
+            try:
+                self.cytation.run_image_protocol(protocol_file_path, labels)
+            finally:
+                self._cytation_reading = False
+        self.move_wellplate_back_from_cytation(wellplate_index, plate_type=plate_type, use_lid=use_lid,
+                                               plate_id=plate_id)
+        self.nr_track.origin()
+        if self.simulate:
+            return None
+        folder = find_read_folder(measurements.image_folder(), labels, started)
+        self.logger.info("Images for %d wells saved in %s", len(labels), folder)
+        return folder
+
     def _run_plate_protocol(self, *args, **kwargs):
         self._cytation_reading = True
         try:

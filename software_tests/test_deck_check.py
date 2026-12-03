@@ -211,7 +211,7 @@ def test_run_check_match(tmp_path):
 
 
 @pytest.mark.parametrize("capture,client,text", [
-    (lambda *_: (_ for _ in ()).throw(RuntimeError("no frame")), FakeClient(response()), "camera capture failed"),
+    (lambda *_: (_ for _ in ()).throw(RuntimeError("no frame")), FakeClient(response()), "no frame"),
     (fake_capture, FakeClient(error=LabawareError("unreachable")), "Labaware server"),
     (fake_capture, FakeClient({"bad": 1}), "Labaware server"),
 ])

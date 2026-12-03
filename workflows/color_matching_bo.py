@@ -24,8 +24,15 @@ Steps:
    BATCH_SIZE wells for it (cut to the free wells and to the target's remaining
    MAX_SEARCH_WELLS).
 6. Dispense, read, repeat 5-6 until every target is done or the plate is full.
-7. Finish: re-read targets (REREAD_TARGETS, drift check only), wells CSV, targets summary
-   CSV, distance plot, Slack summary.
+7. Finish: re-read targets (REREAD_TARGETS, drift check only); then one Cytation color imaging
+   read (IMAGE_PROTOCOL_FILE) of the targets, blanks and each target's IMAGE_TOP_N closest wells by
+   absorbance. Images are corrected (exposure, then flat field from the blanks; see
+   tools/cytation_color_images.py) and the camera picks each target's final well among its
+   candidates (smallest distance in camera absorbance R, G, B). Without images the absorbance best
+   is the pick. Wells CSV, targets summary CSV, distance plot, image figure, Slack summary.
+
+Targets: TARGET_COMPOSITIONS lists recipes, or "random" draws N_TARGETS different recipes at the
+start (total dye a random step multiple in RANDOM_TARGET_TOTAL_UL, split among the dyes at random).
 
 Objective: Euclidean distance between a sample's and a target's blank-subtracted absorbance
 vectors. A target is matched when its best distance < MATCH_THRESHOLD_AU, and given up after
@@ -70,12 +77,11 @@ WAVELENGTHS_NM = None          # None = each dye's peak_nm, in DYES order
 N_TARGETS = 4
 TARGET_WELLS = ["A1", "B1", "C1", "D1"]
 MAKE_TARGETS = True
-TARGET_COMPOSITIONS = [        # uL of each dye per target (water fills the rest); hidden from the optimizer
-    {"red": 30, "yellow": 40, "blue": 0},
-    {"red": 0, "yellow": 35, "blue": 15},
-    {"red": 25, "yellow": 0, "blue": 20},
-    {"red": 20, "yellow": 25, "blue": 10},
-]
+# uL of each dye per target (water fills the rest), e.g. [{"red": 30, "yellow": 40, "blue": 0}, ...];
+# or "random": new random recipes each run (RANDOM_TARGET_*). Hidden from the optimizer.
+TARGET_COMPOSITIONS = "random"
+RANDOM_TARGET_TOTAL_UL = [40, 80]  # random targets: total dye per target, uL (a random multiple of the step)
+RANDOM_TARGET_SEED = None          # random targets: null = different targets every run
 BLANK_WELLS = ["E1", "F1"]
 WELL_VOLUME_UL = 250
 DISPENSE_STEP_UL = 5
@@ -85,6 +91,8 @@ MATCH_THRESHOLD_AU = 0.05
 MAX_SEARCH_WELLS = 22
 REREAD_TARGETS = "at_end"
 EXPLORATION_BETA = 1.0
+IMAGE_PROTOCOL_FILE = r"C:\Protocols\Color_Matching_Image_96.prt"  # color bright-field image; null = no imaging
+IMAGE_TOP_N = 3                # at the end, image each target's N closest wells (by absorbance); camera picks
 SIM_ABS_PER_UL = {             # simulation only, made up: AU per uL of dye in the well, by wavelength
     "red": {427: 0.002, 504: 0.010, 630: 0.0002},
     "yellow": {427: 0.010, 504: 0.003, 630: 0.0},
@@ -95,9 +103,10 @@ SIM_NOISE_AU = 0.003           # simulation only: SD of the made-up reader noise
 _CONFIG_KEYS = [
     "SIMULATE", "INPUT_VIAL_STATUS_FILE", "MEASUREMENT_PROTOCOL_FILE", "DYES", "WATER_VIAL",
     "WATER_RESERVOIR", "WATER_VIAL_FILL_ML", "VIAL_DEAD_ML", "WAVELENGTHS_NM", "N_TARGETS",
-    "TARGET_WELLS", "MAKE_TARGETS", "TARGET_COMPOSITIONS", "BLANK_WELLS", "WELL_VOLUME_UL",
-    "DISPENSE_STEP_UL", "INITIAL_WELLS", "BATCH_SIZE", "MATCH_THRESHOLD_AU", "MAX_SEARCH_WELLS",
-    "REREAD_TARGETS", "EXPLORATION_BETA", "SIM_ABS_PER_UL", "SIM_NOISE_AU",
+    "TARGET_WELLS", "MAKE_TARGETS", "TARGET_COMPOSITIONS", "RANDOM_TARGET_TOTAL_UL", "RANDOM_TARGET_SEED",
+    "BLANK_WELLS", "WELL_VOLUME_UL", "DISPENSE_STEP_UL", "INITIAL_WELLS", "BATCH_SIZE", "MATCH_THRESHOLD_AU",
+    "MAX_SEARCH_WELLS", "REREAD_TARGETS", "EXPLORATION_BETA", "IMAGE_PROTOCOL_FILE", "IMAGE_TOP_N",
+    "SIM_ABS_PER_UL", "SIM_NOISE_AU",
 ]
 
 _CONFIG_DOCS = {
@@ -124,8 +133,12 @@ _CONFIG_DOCS = {
     "TARGET_WELLS": {"description": "Wells holding the target colors (e.g. A1).", "unit": None, "affects": []},
     "MAKE_TARGETS": {"description": "True: the robot makes the targets from TARGET_COMPOSITIONS; false: a person loads them by hand.",
                      "unit": None, "affects": ["tips", "liquids"]},
-    "TARGET_COMPOSITIONS": {"description": "uL of each dye per target, in TARGET_WELLS order (used when MAKE_TARGETS; hidden from the optimizer).",
+    "TARGET_COMPOSITIONS": {"description": "uL of each dye per target, in TARGET_WELLS order, or \"random\" (used when MAKE_TARGETS; hidden from the optimizer).",
                             "unit": "uL", "affects": ["liquids"], "ask": True},
+    "RANDOM_TARGET_TOTAL_UL": {"description": "Random targets: [min, max] total dye per target; each target's total is a random step multiple in it.",
+                               "unit": "uL", "affects": ["liquids"]},
+    "RANDOM_TARGET_SEED": {"description": "Random targets: seed; null = different targets every run.",
+                           "unit": None, "affects": []},
     "BLANK_WELLS": {"description": "1-2 water-only wells; their mean absorbance is subtracted from every well.",
                     "unit": None, "affects": ["liquids"]},
     "WELL_VOLUME_UL": {"description": "Total volume in every well.", "unit": "uL", "affects": ["liquids"]},
@@ -144,6 +157,10 @@ _CONFIG_DOCS = {
                        "choices": ["never", "each_round", "at_end"], "affects": ["duration"]},
     "EXPLORATION_BETA": {"description": "Optimizer exploration weight (0 = trust the model's prediction only).",
                          "unit": None, "affects": []},
+    "IMAGE_PROTOCOL_FILE": {"description": "Cytation color bright-field imaging protocol for the final pick; null = no imaging (absorbance picks).",
+                            "unit": None, "affects": ["duration"], "effect": "one ~1 min imaging read at the end"},
+    "IMAGE_TOP_N": {"description": "Closest wells per target (by absorbance) imaged at the end; the camera picks among them.",
+                    "unit": None, "affects": ["duration"]},
     "SIM_ABS_PER_UL": {"description": "Simulation only: made-up absorbance per uL of each dye at each wavelength.",
                        "unit": "AU/uL", "affects": []},
     "SIM_NOISE_AU": {"description": "Simulation only: SD of the made-up reader noise.", "unit": "AU", "affects": []},
@@ -202,6 +219,62 @@ def composition_problems(comp, c, label):
     return problems
 
 
+def random_target_problems(c):
+    """Problems with the random-target settings (TARGET_COMPOSITIONS "random")."""
+    p = []
+    if c["MAKE_TARGETS"] is not True:
+        p.append('TARGET_COMPOSITIONS "random" needs MAKE_TARGETS true (the robot makes them)')
+    span = c["RANDOM_TARGET_TOTAL_UL"]
+    numbers = isinstance(span, list) and len(span) == 2 and all(
+        isinstance(v, (int, float)) and not isinstance(v, bool) for v in span)
+    if not numbers or not 0 < span[0] <= span[1] <= c["WELL_VOLUME_UL"]:
+        p.append("RANDOM_TARGET_TOTAL_UL must be [min, max] with 0 < min <= max <= WELL_VOLUME_UL")
+    elif not random_target_totals(c).size:
+        p.append(f"RANDOM_TARGET_TOTAL_UL {span} holds no multiple of DISPENSE_STEP_UL")
+    seed = c["RANDOM_TARGET_SEED"]
+    if seed is not None and (type(seed) is not int or seed < 0):
+        p.append("RANDOM_TARGET_SEED must be null or an integer >= 0")
+    return p
+
+
+def random_target_totals(c):
+    """Allowed total dye volumes (uL) for a random target: step multiples in RANDOM_TARGET_TOTAL_UL."""
+    lo, hi = c["RANDOM_TARGET_TOTAL_UL"]
+    step = c["DISPENSE_STEP_UL"]
+    units = np.arange(int(np.ceil(lo / step - 1e-9)), int(np.floor(hi / step + 1e-9)) + 1)
+    return units[units > 0] * step
+
+
+def random_target_compositions(c, rng):
+    """N_TARGETS different random recipes {dye: uL}: a random total from random_target_totals,
+    split among the dyes at random proportions, in whole dispense steps."""
+    names, step = dye_names(c), c["DISPENSE_STEP_UL"]
+    totals = random_target_totals(c)
+    comps = []
+    for _ in range(1000):
+        if len(comps) == c["N_TARGETS"]:
+            return comps
+        units = int(round(rng.choice(totals) / step))
+        split = rng.multinomial(units, rng.dirichlet(np.ones(len(names))))
+        comp = {n: float(u * step) for n, u in zip(names, split)}
+        if comp not in comps:
+            comps.append(comp)
+    raise ValueError(f"Could not make {c['N_TARGETS']} different random targets from RANDOM_TARGET_TOTAL_UL")
+
+
+def with_targets(c, rng):
+    """The settings with TARGET_COMPOSITIONS made concrete: random recipes drawn here (checked
+    like fixed ones), otherwise unchanged. Returns a new dict."""
+    if c["TARGET_COMPOSITIONS"] != "random":
+        return c
+    comps = random_target_compositions(c, rng)
+    problems = [q for name, comp in zip(target_names(c), comps)
+                for q in composition_problems(comp, c, f"target {name}")]
+    if problems:
+        raise ValueError("Random targets:\n  " + "\n  ".join(problems))
+    return {**c, "TARGET_COMPOSITIONS": comps}
+
+
 def validate_settings(c):
     """Setup check (spec 'Safety'). Raises ValueError listing every problem."""
     p = []
@@ -223,11 +296,16 @@ def validate_settings(c):
     for key in ("VIAL_DEAD_ML", "EXPLORATION_BETA"):
         if isinstance(c[key], bool) or not isinstance(c[key], (int, float)) or c[key] < 0:
             p.append(f"{key} must be a number >= 0")
-    for key in ("N_TARGETS", "INITIAL_WELLS", "BATCH_SIZE", "MAX_SEARCH_WELLS"):
+    for key in ("N_TARGETS", "INITIAL_WELLS", "BATCH_SIZE", "MAX_SEARCH_WELLS", "IMAGE_TOP_N"):
         if type(c[key]) is not int or c[key] < 1:
             p.append(f"{key} must be an integer >= 1")
     if type(c["MAKE_TARGETS"]) is not bool:
         p.append("MAKE_TARGETS must be true or false")
+    if c["IMAGE_PROTOCOL_FILE"] is not None and (not isinstance(c["IMAGE_PROTOCOL_FILE"], str)
+                                                 or not c["IMAGE_PROTOCOL_FILE"].strip()):
+        p.append("IMAGE_PROTOCOL_FILE must be a file path or null")
+    if c["TARGET_COMPOSITIONS"] == "random":
+        p.extend(random_target_problems(c))
     if c["REREAD_TARGETS"] not in ("never", "each_round", "at_end"):
         p.append("REREAD_TARGETS must be never, each_round or at_end")
     wl = c["WAVELENGTHS_NM"]
@@ -250,7 +328,7 @@ def validate_settings(c):
     n_fixed = len(targets) + len(blanks) + c["INITIAL_WELLS"]
     if n_fixed > _PLATE_WELLS:
         p.append(f"Targets + blanks + INITIAL_WELLS = {n_fixed} > {_PLATE_WELLS} wells")
-    if c["MAKE_TARGETS"]:
+    if c["MAKE_TARGETS"] and c["TARGET_COMPOSITIONS"] != "random":  # random ones are checked when made
         comps = c["TARGET_COMPOSITIONS"]
         if not isinstance(comps, list) or len(comps) != len(targets):
             p.append(f"MAKE_TARGETS needs one TARGET_COMPOSITIONS entry per target well ({len(targets)})")
@@ -276,7 +354,8 @@ def validate_simulation_settings(c):
                if name not in table or (nm not in table[name] and str(nm) not in table[name])]
     if missing:
         raise ValueError(f"SIM_ABS_PER_UL is missing {missing}")
-    if not c["MAKE_TARGETS"] and len(c["TARGET_COMPOSITIONS"]) != c["N_TARGETS"]:
+    if not c["MAKE_TARGETS"] and (not isinstance(c["TARGET_COMPOSITIONS"], list)
+                                  or len(c["TARGET_COMPOSITIONS"]) != c["N_TARGETS"]):
         raise ValueError("Simulating hand-loaded targets needs TARGET_COMPOSITIONS to make up their readings")
 
 
@@ -378,6 +457,11 @@ def parse_reader_data(raw, wavelength_list):
         if len(hits) != 1:
             raise ValueError(f"Expected one reader column for {nm} nm, found {len(hits)} in {names}")
         out[f"abs_{nm}_raw"] = pd.to_numeric(frame.iloc[:, hits[0]], errors="raise").to_numpy()
+    # The reader reports an over-range reading as a large negative number (about -636).
+    over = out.index[(out < 0).any(axis=1)].tolist()
+    if over:
+        raise ValueError(f"Reader over range (negative raw absorbance) in wells {over}; "
+                         f"dilute the dye stocks and restart")
     return out
 
 
@@ -435,7 +519,7 @@ def target_status(wells, c):
         if dist.notna().any():
             best = samples.loc[dist.idxmin()]
             best_d = float(dist.min())
-            recipe = ", ".join(f"{n} {best[f'{n}_ul']:g}" for n in names) + f", water {best['water_ul']:g} uL"
+            recipe = _recipe(best, names)
             best_well = best["well"]
         else:
             best_d, recipe, best_well = np.inf, "", ""
@@ -485,11 +569,126 @@ def stop_reason(status, free_wells):
     return None
 
 
-def final_summary(status, wells):
-    out = status.copy()
+def _recipe(row, names):
+    if pd.isna(row["water_ul"]):
+        return "unknown (loaded by hand)"
+    return ", ".join(f"{n} {row[f'{n}_ul']:g}" for n in names) + f", water {row['water_ul']:g} uL"
+
+
+# ---------------------------------------------------------------- final images (camera pick)
+
+_CAM_COLS = ["cam_abs_R", "cam_abs_G", "cam_abs_B"]
+
+
+def image_candidates(wells, c):
+    """{target: its IMAGE_TOP_N measured sample wells closest by absorbance, closest first}."""
+    samples = wells[wells["type"] == "sample"]
+    return {t: samples.dropna(subset=[f"dist_{t}"]).nsmallest(c["IMAGE_TOP_N"], f"dist_{t}")["well"].tolist()
+            for t in target_names(c)}
+
+
+def wells_to_image(wells, candidates):
+    """Well indices to image: targets, blanks and every candidate (each once, plate order)."""
+    keep = set(wells.loc[wells["type"].isin(["target", "blank"]), "well"])
+    keep |= {w for ws in candidates.values() for w in ws}
+    return sorted(int(i) for i in wells.loc[wells["well"].isin(keep), "well_index"])
+
+
+def add_camera_results(wells, images, c):
+    """Camera absorbance (R, G, B) per imaged well and camera distance of each sample to each target."""
+    wells = wells.copy()
+    for i, col in enumerate(_CAM_COLS):
+        wells[col] = wells["well"].map(lambda w: images[w]["camera_abs"][i] if w in images else np.nan)
+    targets = wells[wells["type"] == "target"].set_index("target")
+    if targets[_CAM_COLS].isna().any().any():
+        raise ValueError("Target wells have no camera reading")
+    samples = (wells["type"] == "sample") & wells[_CAM_COLS].notna().all(axis=1)
+    for name, vector in targets[_CAM_COLS].iterrows():
+        wells[f"cam_dist_{name}"] = np.where(
+            samples, np.linalg.norm(wells[_CAM_COLS].to_numpy() - vector.to_numpy(), axis=1), np.nan)
+    return wells
+
+
+def final_summary(status, wells, c, candidates=None, pick_method="absorbance"):
+    """Per target: the picked well (camera among `candidates` when camera results exist, else the
+    absorbance best), its recipe and distances, the absorbance best, and the target's own recipe.
+    'matched' is the search result (absorbance distance below MATCH_THRESHOLD_AU)."""
+    names = dye_names(c)
+    by_well = wells.set_index("well")
+    out = status.copy().rename(columns={"best_well": "absorbance_best_well", "best_recipe": "absorbance_best_recipe",
+                                        "best_distance_au": "absorbance_best_distance_au"})
+    rows = []
+    for r in out.itertuples():
+        pick, cam_d, method = r.absorbance_best_well, np.nan, pick_method
+        if candidates is not None:
+            cams = {w: by_well.at[w, f"cam_dist_{r.target}"] for w in candidates[r.target]}
+            cams = {w: d for w, d in cams.items() if pd.notna(d)}
+            if cams:
+                pick = min(cams, key=cams.get)
+                cam_d = float(cams[pick])
+            else:
+                method = "absorbance (no camera reading)"
+        rows.append({
+            "target_recipe": _recipe(by_well.loc[r.target_well], names),
+            "picked_well": pick,
+            "picked_recipe": _recipe(by_well.loc[pick], names) if pick else "",
+            "picked_absorbance_distance_au": float(by_well.at[pick, f"dist_{r.target}"]) if pick else np.inf,
+            "picked_camera_distance_au": cam_d,
+            "pick_method": method,
+        })
+    out = pd.concat([out.reset_index(drop=True), pd.DataFrame(rows)], axis=1)
     out["result"] = np.where(out["matched"], "matched", "not matched")
     out["sample_wells_total"] = int((wells["type"] == "sample").sum())
     return out.drop(columns=["done"])
+
+
+def _short_recipe(row, names):
+    if pd.isna(row["water_ul"]):
+        return "loaded by hand"
+    return " ".join(f"{n[0].upper()}{row[f'{n}_ul']:g}" for n in names) + " uL"
+
+
+def image_figure(summary, wells, images, c, path):
+    """Corrected images: per target, the target, the picked well and (if different) the absorbance best."""
+    from tools.cytation_color_images import figure
+    names = dye_names(c)
+    by_well = wells.set_index("well")
+
+    def caption(well, role, target):
+        text = f"{well} {role}\n{_short_recipe(by_well.loc[well], names)}"
+        if role != "target":
+            text += (f"\ncam {by_well.at[well, f'cam_dist_{target}']:.3f} | "
+                     f"abs {by_well.at[well, f'dist_{target}']:.3f} AU")
+        return text
+
+    rows = []
+    for r in summary.itertuples():
+        panels = [(images[r.target_well]["transmittance"], caption(r.target_well, "target", r.target))]
+        same = r.picked_well == r.absorbance_best_well
+        panels.append((images[r.picked_well]["transmittance"],
+                       caption(r.picked_well, "camera + absorbance pick" if same else "camera pick", r.target)))
+        if not same:
+            panels.append((images[r.absorbance_best_well]["transmittance"],
+                           caption(r.absorbance_best_well, "absorbance pick", r.target)))
+        rows.append({"label": f"{r.target} ({r.result})", "panels": panels})
+    return figure(rows, path, "Targets vs picked matches (corrected Cytation images)")
+
+
+def save_images(images, folder, output_dir):
+    """Corrected PNG per imaged well, plus camera readings and exposures, in output_dir/images/."""
+    from tools.cytation_color_images import CHANNELS, save_png
+    out = output_dir / "images"
+    out.mkdir(exist_ok=True)
+    rows = []
+    for well, result in images.items():
+        save_png(result["transmittance"], out / f"{well}.png")
+        row = {"well": well, **dict(zip(_CAM_COLS, result["camera_abs"]))}
+        for ch, e in zip(CHANNELS, result["exposure"]):
+            row.update({f"{ch}_shutter_ms": e["shutter_ms"], f"{ch}_gain_db": e["gain_db"], f"{ch}_led": e["led"]})
+        rows.append(row)
+    pd.DataFrame(rows).to_csv(out / "camera_reads.csv", index=False)
+    (out / "source_folder.txt").write_text(f"{folder}\n", encoding="utf-8")
+    return out
 
 
 def plot_history(history, threshold, path):
@@ -603,6 +802,42 @@ def reread_targets(lash_e, c, wells, output_dir, tag, rng, rereads):
     pd.DataFrame(rereads).to_csv(output_dir / "target_rereads.csv", index=False)
 
 
+def image_and_pick(lash_e, c, wells, output_dir):
+    """Final imaging read of targets, blanks and each target's closest wells (flow: image_wellplate).
+
+    Returns (wells with camera columns, candidates, pick_method, images or None). Without images
+    (no IMAGE_PROTOCOL_FILE, simulation, or images that cannot be found or corrected) the absorbance
+    best stays the pick and pick_method says why. A reader error is not caught (plate may be in it).
+    """
+    if c["IMAGE_PROTOCOL_FILE"] is None:
+        return wells, None, "absorbance (imaging off)", None
+    from tools.cytation_color_images import analyze_read
+    candidates = image_candidates(wells, c)
+    indices = wells_to_image(wells, candidates)
+    lash_e.logger.info(f"Imaging {len(indices)} wells (targets, blanks, top {c['IMAGE_TOP_N']} per target): "
+                       f"{[well_label(i) for i in indices]}")
+    try:
+        folder = lash_e.image_wellplate(c["IMAGE_PROTOCOL_FILE"], indices)
+        if folder is None:
+            lash_e.logger.info("Simulation: no images; the absorbance best stays the pick")
+            return wells, None, "absorbance (simulation: no images)", None
+        labels = [well_label(i) for i in indices]
+        blanks = wells.loc[wells["type"] == "blank", "well"].tolist()
+        images = analyze_read(folder, [w for w in labels if w not in blanks], blanks)
+        for b in blanks:  # each blank vs the blanks' mean; should be ~0 (water is water)
+            off = float(np.linalg.norm(images[b]["camera_abs"]))
+            if off > c["MATCH_THRESHOLD_AU"] / 2:
+                lash_e.logger.warning(f"Blank {b} differs from the blank mean by {off:.3f} AU in the camera "
+                                      f"(debris, bubble or uneven light?); check images/{b}.png")
+        save_images(images, folder, output_dir)
+        wells = add_camera_results(wells, images, c)
+    except (FileNotFoundError, ValueError, OSError) as error:
+        lash_e.logger.error(f"Imaging failed, absorbance best stays the pick: {error}")
+        _send_workflow_slack(lash_e, f"{_WORKFLOW_NAME}: imaging failed ({error}); final pick by absorbance")
+        return wells, None, f"absorbance (imaging failed: {error})", None
+    return wells, candidates, "camera", images
+
+
 def validate_experiment(config, lash_e):
     """Template checks (vial file, mode, protocol) plus the spec's setup check."""
     if not isinstance(config["SIMULATE"], bool):
@@ -616,6 +851,9 @@ def validate_experiment(config, lash_e):
         raise ValueError("Workflow and controller simulation modes do not match.")
     if not lash_e.simulate and not Path(config["MEASUREMENT_PROTOCOL_FILE"]).is_file():
         raise FileNotFoundError(config["MEASUREMENT_PROTOCOL_FILE"])
+    if not lash_e.simulate and config["IMAGE_PROTOCOL_FILE"] is not None \
+            and not Path(config["IMAGE_PROTOCOL_FILE"]).is_file():
+        raise FileNotFoundError(config["IMAGE_PROTOCOL_FILE"])
     validate_settings(config)
     if lash_e.simulate:
         validate_simulation_settings(config)
@@ -671,6 +909,11 @@ def execute(config=None, show_gui=True):
     try:
         lash_e.nr_robot.home_robot_components()
         validate_experiment(c, lash_e)
+        random_targets = c["TARGET_COMPOSITIONS"] == "random"
+        c = with_targets(c, np.random.default_rng(c["RANDOM_TARGET_SEED"]))
+        if random_targets:
+            logger.info("Random targets (hidden from the optimizer): " + "; ".join(
+                f"{t} {comp}" for t, comp in zip(target_names(c), c["TARGET_COMPOSITIONS"])))
         wl = wavelengths(c)
         rng = np.random.default_rng(_SIM_SEED)
         free = sample_well_order(c)
@@ -748,20 +991,26 @@ def execute(config=None, show_gui=True):
         if c["REREAD_TARGETS"] == "at_end":
             reread_targets(lash_e, c, wells, output_dir, "end", rng, rereads)
 
-        summary = final_summary(status, wells)
+        wells, candidates, pick_method, images = image_and_pick(lash_e, c, wells, output_dir)
+        summary = final_summary(status, wells, c, candidates, pick_method)
         wells.to_csv(output_dir / "wells.csv", index=False)
         summary.to_csv(output_dir / "targets_summary.csv", index=False)
         plot = plot_history(history, c["MATCH_THRESHOLD_AU"], output_dir / "best_distance.png")
+        figure = image_figure(summary, wells, images, c, output_dir / "image_figure.png") if images else None
         lash_e.discard_used_wellplate()
 
-        lines = [f"{r.target} ({r.target_well}): {r.result}, best {r.best_distance_au:.3f} AU in {r.best_well} "
-                 f"[{r.best_recipe}], {r.wells_aimed} wells aimed" for r in summary.itertuples()]
+        lines = [f"{r.target} ({r.target_well}, {r.target_recipe}): {r.result}; picked {r.picked_well} "
+                 f"[{r.picked_recipe}] by {r.pick_method}, absorbance {r.picked_absorbance_distance_au:.3f} AU"
+                 + (f", camera {r.picked_camera_distance_au:.3f} AU" if pd.notna(r.picked_camera_distance_au) else "")
+                 + f"; {r.wells_aimed} wells aimed" for r in summary.itertuples()]
         for line in lines:
             logger.info(line)
         logger.info(f"Workflow complete ({reason}); results in {output_dir}")
         _send_workflow_slack_file(
             lash_e, plot, f"{_WORKFLOW_NAME} finished ({reason}, {int((wells['type'] == 'sample').sum())} sample "
                           f"wells):\n" + "\n".join(lines) + "\nPlot: ")
+        if figure is not None:
+            _send_workflow_slack_file(lash_e, figure, f"{_WORKFLOW_NAME}: targets vs picked matches (Cytation images)")
         return output_dir
 
     except (Exception, KeyboardInterrupt) as e:

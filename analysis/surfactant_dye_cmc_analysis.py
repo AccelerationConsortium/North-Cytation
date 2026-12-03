@@ -28,12 +28,17 @@ config.yaml, and writes to <run folder>/analysis/ (numbered by plate block):
    deviation from its replicates over reads, against the spread expected from pipetting
    precision (latest validation run before this run, planned volumes).
 
+Blocks are found by what they hold, not by name (configs name them differently), see
+block_roles(). Every CMC block is fitted on its own; with more than one, the CMC plot files
+end in _<block name> and 2_cmc_fits.csv has one row per block and read.
+
 Usage:
     python analysis/surfactant_dye_cmc_analysis.py <run folder> --fluorescence fluorescence_485_530
         --absorbance absorbance_460 --epsilon 54000 [--path-cm 0.5]
 """
 import argparse
 import math
+import re
 from pathlib import Path
 
 import matplotlib
@@ -64,17 +69,20 @@ def binding_model(s, f_free, f_bound, cmc, k, width):
 def fit_cmc(surfactant_mM, signal, cmc_guess):
     """Fit binding_model. Returns dict of values and standard errors (NaN if it fails)."""
     s, y = np.asarray(surfactant_mM, float), np.asarray(signal, float)
+    names = ["f_free", "f_bound", "cmc_mM", "k_per_mM", "width"]
+    failed = {**{n: np.nan for n in names}, **{f"{n}_se": np.nan for n in names}, "r2": np.nan}
+    if not np.isfinite(cmc_guess) or cmc_guess <= 0:
+        return failed
     f_free = float(np.mean(y[s == s.min()]))
     top = float(np.max(y))
     p0 = [f_free, f_free + 2 * (top - f_free), cmc_guess, 1.0, 0.05]
     lower = [-np.inf, -np.inf, 0.1 * cmc_guess, 1e-4, 1e-3]
     upper = [np.inf, np.inf, 10 * cmc_guess, 1e4, 0.5]
-    names = ["f_free", "f_bound", "cmc_mM", "k_per_mM", "width"]
     try:
         values, cov = curve_fit(binding_model, s, y, p0=p0, bounds=(lower, upper), maxfev=20000)
         errors = np.sqrt(np.diag(cov))
     except (RuntimeError, ValueError):
-        return {**{n: np.nan for n in names}, **{f"{n}_se": np.nan for n in names}, "r2": np.nan}
+        return failed
     fitted = binding_model(s, *values)
     r2 = 1 - np.sum((y - fitted) ** 2) / np.sum((y - y.mean()) ** 2)
     return {**dict(zip(names, values)), **{f"{n}_se": e for n, e in zip(names, errors)}, "r2": r2}
@@ -107,18 +115,46 @@ def fit_sigmoid(surfactant_mM, signal):
             "sigmoid_cmc_mM_se": cmc * np.log(10) * errors[2], "sigmoid_r2": r2}
 
 
+CMC_MIN_LEVELS = 5  # a water block with one dye level and at least this many surfactant levels is a CMC block
+
+
+def block_roles(results):
+    """Role of each block from what it holds, in plate order: stock_check (all in solvent),
+    blank (no dye), cmc (water, one dye level, >= CMC_MIN_LEVELS surfactant levels),
+    dye_matrix (water, >= 2 dye levels and >= 2 surfactant levels), else other."""
+    roles = {}
+    for name in results.block.drop_duplicates():
+        g = results[results.block == name]
+        dyes, levels = g.dye_uM[g.dye_uM > 0].nunique(), g.surfactant_mM.nunique()
+        if (g.matrix == "solvent").all():
+            roles[name] = "stock_check"
+        elif dyes == 0:
+            roles[name] = "blank"
+        elif (g.matrix == "water").all() and dyes == 1 and levels >= CMC_MIN_LEVELS:
+            roles[name] = "cmc"
+        elif (g.matrix == "water").all() and dyes >= 2 and levels >= 2:
+            roles[name] = "dye_matrix"
+        else:
+            roles[name] = "other"
+    return roles
+
+
 def cmc_by_time(results, fluorescence, cmc_guess, block="cmc"):
-    """Binding-model and Boltzmann-sigmoid fits of the CMC block at each read time."""
+    """Binding-model and Boltzmann-sigmoid fits of the CMC block at each read time.
+    The binding model starts from cmc_guess (SURFACTANT_CMC_MM), or from that read's
+    sigmoid midpoint when the config has no guess (adaptive runs)."""
     rows = []
     data = results[results.block == block]
     for t, group in data.groupby("timepoint_min"):
-        fit = fit_cmc(group.surfactant_mM, group[fluorescence], cmc_guess)
         sigmoid = fit_sigmoid(group.surfactant_mM, group[fluorescence])
-        rows.append({"timepoint_min": t, "wells": len(group), **fit, **sigmoid})
+        start = sigmoid["sigmoid_cmc_mM"] if cmc_guess is None else cmc_guess
+        fit = fit_cmc(group.surfactant_mM, group[fluorescence], start)
+        rows.append({"block": block, "timepoint_min": t, "wells": len(group), "cmc_start_mM": start,
+                     **fit, **sigmoid})
     return pd.DataFrame(rows)
 
 
-def plot_cmc_sigmoid(results, fits, fluorescence, out, block="cmc"):
+def plot_cmc_sigmoid(results, fits, fluorescence, out, block="cmc", suffix=""):
     """Boltzmann fits on a log surfactant axis (0 mM wells left out)."""
     data = results[(results.block == block) & (results.surfactant_mM > 0)]
     fig, ax = plt.subplots(figsize=(7, 5))
@@ -136,14 +172,14 @@ def plot_cmc_sigmoid(results, fits, fluorescence, out, block="cmc"):
     ax.set_xscale("log")
     ax.set_xlabel("Surfactant (mM, log)")
     ax.set_ylabel(fluorescence)
-    ax.set_title("CMC block: Boltzmann sigmoid on log10(S) per read (CMC = midpoint)")
+    ax.set_title(f"CMC block {block}: Boltzmann sigmoid on log10(S) per read (CMC = midpoint)")
     ax.legend(fontsize=7)
     fig.tight_layout()
-    fig.savefig(out / "2_cmc_sigmoid.png", dpi=150)
+    fig.savefig(out / f"2_cmc_sigmoid{suffix}.png", dpi=150)
     plt.close(fig)
 
 
-def plot_cmc(results, fits, fluorescence, out, block="cmc"):
+def plot_cmc(results, fits, fluorescence, out, block="cmc", suffix=""):
     data = results[results.block == block]
     fig, ax = plt.subplots(figsize=(7, 5))
     times = sorted(data.timepoint_min.unique())
@@ -159,14 +195,14 @@ def plot_cmc(results, fits, fluorescence, out, block="cmc"):
                     label=f"{t:g} min: CMC {fit.cmc_mM:.2f} mM, K {fit.k_per_mM:.2g}/mM")
     ax.set_xlabel("Surfactant (mM)")
     ax.set_ylabel(fluorescence)
-    ax.set_title("CMC block: binding-model fit per read")
+    ax.set_title(f"CMC block {block}: binding-model fit per read")
     ax.legend(fontsize=7)
     fig.tight_layout()
-    fig.savefig(out / "2_cmc_binding_model.png", dpi=150)
+    fig.savefig(out / f"2_cmc_binding_model{suffix}.png", dpi=150)
     plt.close(fig)
 
 
-def plot_cmc_method(results, fits, fluorescence, out, block="cmc"):
+def plot_cmc_method(results, fits, fluorescence, out, block="cmc", suffix=""):
     """How the CMC is calculated, step by step, using the first read's real fit."""
     fit = fits[np.isfinite(fits.cmc_mM)].iloc[0]
     t = fit.timepoint_min
@@ -207,7 +243,7 @@ def plot_cmc_method(results, fits, fluorescence, out, block="cmc"):
     fig.suptitle(f"How the CMC is calculated (read at {t:g} min). Fitted together: F_free, F_bound, CMC, K, "
                  f"corner width. CMC = {cmc:.2f} +/- {fit.cmc_mM_se:.2g} mM (fit SE)", fontsize=10)
     fig.tight_layout()
-    fig.savefig(out / "2_cmc_how_calculated.png", dpi=150)
+    fig.savefig(out / f"2_cmc_how_calculated{suffix}.png", dpi=150)
     plt.close(fig)
 
 
@@ -618,10 +654,14 @@ _PIPET_TIPS_FILE = Path(__file__).resolve().parents[1] / "robot_state" / "pipet_
 
 def latest_validation_run(run_dir):
     """The last LIVE pipetting validation run (output/validate_all_calibrations) before this run,
-    by the timestamp at the start of the folder names."""
-    run_dir = Path(run_dir)
-    root = run_dir.parents[1] / "validate_all_calibrations"
-    stamp = run_dir.name[:15]
+    by the timestamp at the start of the folder names. run_dir may be a run folder
+    (output/<workflow>/<stamp>_...) or a folder inside one (by_dye/<dye>)."""
+    run_dir = Path(run_dir).resolve()
+    run = next((p for p in (run_dir, *run_dir.parents) if re.match(r"\d{8}_\d{6}", p.name)), None)
+    if run is None:
+        raise ValueError(f"No timestamped run folder (YYYYMMDD_HHMMSS_...) in {run_dir}")
+    root = run.parents[1] / "validate_all_calibrations"
+    stamp = run.name[:15]
     earlier = sorted(p for p in root.glob("*_LIVE") if p.name[:15] < stamp)
     if not earlier:
         raise ValueError(f"No LIVE validation run in {root} before {stamp}")
@@ -642,10 +682,13 @@ def _tip_for(volume_ul):
 
 def _volume_sd(validation, liquid, volume_ul):
     """SD (uL) at this volume from the validation run (linear between validated volumes).
-    None if the volume is outside the validated range for that liquid and tip."""
+    None if that liquid and tip were not validated in that run, or the volume is outside
+    the validated range."""
     tip = _tip_for(volume_ul)
     files = list((validation / f"{liquid}_{tip}" / "calibration_validation").glob("*/volume_statistics.csv"))
-    if len(files) != 1:
+    if not files:
+        return None
+    if len(files) > 1:
         raise ValueError(f"Expected one validation table for {liquid} {tip} in {validation}, found {len(files)}")
     v = pd.read_csv(files[0]).sort_values("target_volume_ul")
     if not v.target_volume_ul.min() <= volume_ul <= v.target_volume_ul.max():
@@ -696,7 +739,7 @@ def replicate_deviations(results, fluorescence, expected_cmc_mM, block="cmc"):
             .agg(deviation_pct="mean", sd_over_reads_pct="std", reads="size").reset_index())
 
 
-def plot_replicates(wells, expected, validation, out):
+def plot_replicates(wells, expected, validation, out, suffix=""):
     levels = sorted(wells.surfactant_mM.unique())
     xpos = {s: i for i, s in enumerate(levels)}
     fig, ax = plt.subplots(figsize=(9, 5.2))
@@ -723,11 +766,11 @@ def plot_replicates(wells, expected, validation, out):
                          "(SD at each planned volume and tip), combined for the dye concentration.",
              fontsize=7, color="0.4")
     fig.tight_layout(rect=(0, 0.03, 1, 1))
-    fig.savefig(out / "5_replicates.png", dpi=150)
+    fig.savefig(out / f"5_replicates{suffix}.png", dpi=150)
     plt.close(fig)
 
 
-def plot_cmc_over_time(fits, out, factor=None, note=None):
+def plot_cmc_over_time(fits, out, factor=None, note=None, suffix=""):
     """CMC (binding model and sigmoid) and K at every read; unresolved fits left off."""
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.5), sharex=True)
     hours = fits.timepoint_min / 60
@@ -760,7 +803,7 @@ def plot_cmc_over_time(fits, out, factor=None, note=None):
         footer += "\n" + note
     fig.text(0.01, 0.01, footer, fontsize=7, color="0.4")
     fig.tight_layout(rect=(0, 0.07, 1, 1))
-    fig.savefig(out / "2_cmc_over_time.png", dpi=150)
+    fig.savefig(out / f"2_cmc_over_time{suffix}.png", dpi=150)
     plt.close(fig)
 
 
@@ -985,18 +1028,38 @@ def analyze(run_dir, fluorescence, absorbance=None, epsilon=None, path_cm=ASSUME
     out = run_dir / "analysis"
     out.mkdir(exist_ok=True)
 
-    fits = cmc_by_time(results, fluorescence, config["SURFACTANT_CMC_MM"])
+    def warn(message):
+        logger.warning(message) if logger else print(f"WARNING: {message}")
+
+    roles = block_roles(results)
+    by_role = {role: [b for b, r in roles.items() if r == role] for role in set(roles.values())}
+    for role in ("dye_matrix", "stock_check"):
+        if len(by_role.get(role, [])) > 1:
+            raise ValueError(f"More than one {role} block: {by_role[role]}")
+    cmc_blocks = by_role.get("cmc", [])
+    matrix_block = by_role.get("dye_matrix", [None])[0]
+    stock_block = by_role.get("stock_check", [None])[0]
+    if not cmc_blocks:
+        warn(f"No CMC block (water, one dye level, >= {CMC_MIN_LEVELS} surfactant levels) in "
+             f"{run_dir.name}; blocks: {roles}. CMC not fitted")
+    if by_role.get("other"):
+        warn(f"Blocks not analysed (no matching role): {by_role['other']}")
+
+    fits = pd.concat([cmc_by_time(results, fluorescence, config["SURFACTANT_CMC_MM"], b) for b in cmc_blocks],
+                     ignore_index=True) if cmc_blocks else pd.DataFrame()
     fits.to_csv(out / "2_cmc_fits.csv", index=False)
-    if not fits.empty:
-        plot_cmc(results, fits, fluorescence, out)
-        plot_cmc_sigmoid(results, fits, fluorescence, out)
-        if np.isfinite(fits.cmc_mM).any():
-            plot_cmc_method(results, fits, fluorescence, out)
+    suffixes = {b: (f"_{b}" if len(cmc_blocks) > 1 else "") for b in cmc_blocks}
+    for b in cmc_blocks:
+        block_fits = fits[fits.block == b]
+        plot_cmc(results, block_fits, fluorescence, out, b, suffixes[b])
+        plot_cmc_sigmoid(results, block_fits, fluorescence, out, b, suffixes[b])
+        if np.isfinite(block_fits.cmc_mM).any():
+            plot_cmc_method(results, block_fits, fluorescence, out, b, suffixes[b])
 
     spectra_file = run_dir / "spectra.csv"
     all_spectra = pd.read_csv(spectra_file) if spectra_file.exists() else None
 
-    stats, slopes = dye_matrix(results, fluorescence)
+    stats, slopes = dye_matrix(results, fluorescence, matrix_block) if matrix_block else (pd.DataFrame(),) * 2
     if not stats.empty:
         stats.to_csv(out / "3_dye_x_sds_fluorescence.csv", index=False)
         slopes.to_csv(out / "3_dye_x_sds_slopes.csv", index=False)
@@ -1010,14 +1073,14 @@ def analyze(run_dir, fluorescence, absorbance=None, epsilon=None, path_cm=ASSUME
             change.to_csv(out / "3_dye_x_sds_fluorescence_3d_shape_change.csv", index=False)
             plot_surface_shape_change(change, out)
 
-    if (results.block == "stock_check").any():
+    if stock_block:
         if absorbance is None or epsilon is None:
             raise ValueError("The stock check needs --absorbance and --epsilon")
         summary, check = stock_check(results, fluorescence, absorbance, epsilon, path_cm,
-                                     config["DYE_STOCK_UM"])
+                                     config["DYE_STOCK_UM"], stock_block)
         spectra = None
         if all_spectra is not None:
-            spectra = all_spectra[(all_spectra.block == "stock_check")
+            spectra = all_spectra[(all_spectra.block == stock_block)
                                   & (all_spectra.timepoint_min == all_spectra.timepoint_min.min())]
         pd.DataFrame([summary]).to_csv(out / "1_ethanol_series_summary.csv", index=False)
         check.to_csv(out / "1_ethanol_series_wells.csv", index=False)
@@ -1025,30 +1088,46 @@ def analyze(run_dir, fluorescence, absorbance=None, epsilon=None, path_cm=ASSUME
                          config["DYE"], config["DYE_SOLVENT"], out)
         if spectra is not None:
             plot_inner_filter(check, spectra, fluorescence, config["DYE"], config["DYE_SOLVENT"], out)
-        plot_absorbance(results, check, absorbance, out)
-        if all_spectra is not None:
-            plot_spectrum_shapes(all_spectra, config["DYE"], config["DYE_SOLVENT"], out)
+        if matrix_block:
+            plot_absorbance(results, check, absorbance, out, matrix_block)
+            if all_spectra is not None:
+                plot_spectrum_shapes(all_spectra, config["DYE"], config["DYE_SOLVENT"], out, matrix_block)
     else:
         summary = {}
 
-    if not fits.empty:
+    has_environment = (run_dir / "environmental_metadata" / "summary.yaml").exists()
+    if cmc_blocks and not has_environment:
+        warn("No environmental_metadata/summary.yaml (room temperature, humidity): "
+             "CMC not corrected for evaporation")
+    corrected_fits = []
+    for b in cmc_blocks:
+        block_fits = fits[fits.block == b]
         factor, note = None, None
-        if (run_dir / "environmental_metadata" / "summary.yaml").exists():
-            factor, note = evaporation_factor(run_dir, config, results, fits.timepoint_min / 60)
-            fits = fits.assign(evaporation_factor=factor, cmc_mM_evap_corrected=fits.cmc_mM * factor,
-                               sigmoid_cmc_mM_evap_corrected=fits.sigmoid_cmc_mM * factor,
-                               k_per_mM_evap_corrected=fits.k_per_mM / factor)
-            fits.to_csv(out / "2_cmc_fits.csv", index=False)
-        else:
-            message = ("No environmental_metadata/summary.yaml (room temperature, humidity): "
-                       "CMC not corrected for evaporation")
-            logger.warning(message) if logger else print(f"WARNING: {message}")
-        plot_cmc_over_time(fits, out, factor, note)
-        replicates = replicate_deviations(results, fluorescence, config["SURFACTANT_CMC_MM"])
+        if has_environment:
+            factor, note = evaporation_factor(run_dir, config, results, block_fits.timepoint_min / 60, b)
+            block_fits = block_fits.assign(
+                evaporation_factor=factor, cmc_mM_evap_corrected=block_fits.cmc_mM * factor,
+                sigmoid_cmc_mM_evap_corrected=block_fits.sigmoid_cmc_mM * factor,
+                k_per_mM_evap_corrected=block_fits.k_per_mM / factor)
+        corrected_fits.append(block_fits)
+        plot_cmc_over_time(block_fits, out, factor, note, suffixes[b])
+        # Plateau wells: above REPLICATE_MIN_SDS_OVER_CMC x the expected CMC (config), or x this
+        # block's median fitted CMC when the config has none (adaptive runs).
+        expected_cmc = config["SURFACTANT_CMC_MM"]
+        if expected_cmc is None:
+            fitted = block_fits.cmc_mM.where(np.isfinite(block_fits.cmc_mM), block_fits.sigmoid_cmc_mM)
+            expected_cmc = float(fitted.median()) if np.isfinite(fitted).any() else None
+        if expected_cmc is None:
+            warn(f"Block {b}: no CMC fitted, replicate plateau wells not chosen")
+            continue
+        replicates = replicate_deviations(results, fluorescence, expected_cmc, b)
         if not replicates.empty:
             expected, validation = expected_replicate_spread(run_dir, config, replicates)
-            replicates.merge(expected, on="surfactant_mM").to_csv(out / "5_replicates.csv", index=False)
-            plot_replicates(replicates, expected, validation, out)
+            replicates.merge(expected, on="surfactant_mM").to_csv(out / f"5_replicates{suffixes[b]}.csv", index=False)
+            plot_replicates(replicates, expected, validation, out, suffixes[b])
+    if corrected_fits:
+        fits = pd.concat(corrected_fits, ignore_index=True)
+        fits.to_csv(out / "2_cmc_fits.csv", index=False)
     if not stats.empty:
         plot_dye_signal_over_time(stats, out)
     plot_water_controls(results, fluorescence, out)
@@ -1066,9 +1145,10 @@ def main():
     parser.add_argument("--path-cm", type=float, default=ASSUMED_PATH_CM, help=f"path length (default: assumed {ASSUMED_PATH_CM} cm)")
     args = parser.parse_args()
     tables = analyze(args.run_dir, args.fluorescence, args.absorbance, args.epsilon, args.path_cm)
-    print(tables["cmc_fit"][["timepoint_min", "cmc_mM", "cmc_mM_se", "k_per_mM", "r2",
-                             "sigmoid_cmc_mM", "sigmoid_cmc_mM_se", "sigmoid_r2"]]
-          .round(3).to_string(index=False))
+    if not tables["cmc_fit"].empty:
+        print(tables["cmc_fit"][["block", "timepoint_min", "cmc_mM", "cmc_mM_se", "k_per_mM", "r2",
+                                 "sigmoid_cmc_mM", "sigmoid_cmc_mM_se", "sigmoid_r2"]]
+              .round(3).to_string(index=False))
     if tables["stock_check"]:
         print({k: round(v, 4) for k, v in tables["stock_check"].items()})
 

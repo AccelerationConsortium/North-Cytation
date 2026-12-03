@@ -185,7 +185,7 @@ def run_check(occupancy, records_root, settings=None, capture=None, client=None,
         capture(frame, settings["camera_folder"], settings["capture_timeout_s"])
         check.frame = str(frame)
     except Exception as error:
-        check.error = f"camera capture failed: {error}"
+        check.error = str(error)
         save_report(check)
         return check
     try:

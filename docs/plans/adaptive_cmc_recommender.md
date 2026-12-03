@@ -48,7 +48,7 @@ Fit: 4-parameter sigmoid in log concentration (same as the simulation). Report t
 - Config: `workflow_configs/surfactant_dye_cmc_adaptive.yaml`; scheduler list `scheduler/config_lists/surfactant_dye_cmc_adaptive.yaml`; vials: the real deck file `status/surfactant_dye_cmc_3dye_vials.csv` (shared with the 3-dye config, so recorded substocks are reused).
 - New block keys: `surfactant_from_top`, `surfactant_from_round`, `dyes`. `SURFACTANT_CMC_MM` may be null when no block uses it.
 - Run folder: `round2_recommendation.yaml`, `round2_from_round1.png`, `fit_checks.csv`.
-- READS is intensity only (no spectra), so round 1 is read and decided quickly.
+- READS: intensity and fluorescence spectra (as the 3-dye config). Round 2 is decided from intensity only.
 - Planner fix (`well_plan.refill_level`): a dilute substock (e.g. 23x, where a 200 uL parent top-up brings 4.6 mL) is topped up from lower down, and drawn down well by well first (`draw_down_chunks`). Before, round 2 could stop with "overfills an 8 mL vial". This only changes cases that used to fail.
 - Checked with the 11-30 noise (Master Surfactants/CMC/adaptive_sim/real_recommender.py), using the real recommender:
   - Flat pyrene round 1 never triggered "found" or "near top" falsely (0.1% found, 0% near top in 1000 plates). Coumarin-6: 1.5% near top.

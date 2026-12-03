@@ -63,6 +63,14 @@ def path(p, plate_type):
     return str(Path(table()["folder"]) / p["file"].format(plate=size))
 
 
+def image_folder():
+    """Folder Gen5 saves imaging-read TIFFs in (image_folder); error if not set."""
+    folder = table().get("image_folder")
+    if not folder:
+        raise ValueError(f"image_folder is not set in {FILE.name}")
+    return Path(folder)
+
+
 def metric_column(dye_name):
     """Results column the CMC fit uses: fluorescence_<first channel>, or "ratio"."""
     d = dye(dye_name)
