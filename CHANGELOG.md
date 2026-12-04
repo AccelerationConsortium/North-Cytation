@@ -1,5 +1,14 @@
 # Changelog
 
+## [2026-12-03] - Agent Steps
+
+- New workflow `agent_steps`: runs a short list of unit operations and flows given as data
+  (STEPS = [{op, args}]), for the lab agent's plain requests ("move the vial to the clamp",
+  "make a purple mixture"). Only the ops in its OPS list, with only their listed arguments;
+  every step and every named vial is checked before anything moves. Ends with the arm home.
+  Simulates in about 1-2 s with the scheduler's own simulation runner. Tests:
+  software_tests/test_agent_steps.py.
+
 ## [2026-12-02] - Color Matching: Camera Pick and Random Targets
 
 - `color_matching_bo` ends with one Cytation color bright-field imaging read of the targets, blanks
