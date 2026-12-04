@@ -4,7 +4,7 @@ The logic lives in experiment_tracking.sample_tracking; these dialogs only colle
 """
 
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
     QLineEdit, QMessageBox, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -14,6 +14,7 @@ from experiment_tracking import sample_tracking
 
 UNITS = ["mM", "M", "µM", "mg/mL", "% w/v", "% v/v"]
 NEW_STOCK = "__new__"
+SHOW_ALL = "__show_all__"
 
 
 class AddStockDialog(QDialog):
@@ -98,19 +99,37 @@ class AddStockDialog(QDialog):
         self.accept()
 
 
-def fill_stock_combo(combo, current=None, stocks_file=None):
-    """(none), every stock, then 'Add new...'. Selects ``current`` if given."""
+def _stocks_in_use():
+    try:
+        return set(sample_tracking.stock_usage())
+    except Exception:
+        return set()  # display only: without usage, the newest stocks are still shown
+
+
+def fill_stock_combo(combo, current=None, stocks_file=None, show_all=False):
+    """(none), the stocks, then 'Show all stocks...' and 'Add new...'. Selects ``current`` if given.
+    Unless ``show_all``, older versions of a stock are hidden (see latest_stock_ids)."""
+    stocks = sample_tracking.load_stocks(stocks_file)
+    shown = None if show_all else sample_tracking.latest_stock_ids(stocks, _stocks_in_use() | {current or ""})
     combo.clear()
     combo.addItem("(none)", "")
-    for stock_id, label in sample_tracking.stock_choices(sample_tracking.load_stocks(stocks_file)):
-        combo.addItem(label, stock_id)
+    for stock_id, label in sample_tracking.stock_choices(stocks):
+        if shown is None or stock_id in shown:
+            combo.addItem(label, stock_id)
+    if shown is not None:
+        combo.addItem("Show all stocks...", SHOW_ALL)
     combo.addItem("Add new...", NEW_STOCK)
     index = combo.findData(current or "")
     combo.setCurrentIndex(index if index >= 0 else 0)
 
 
 def handle_add_new(combo, parent, previous, stocks_file=None):
-    """If 'Add new...' was picked, open the Add Stock form and select the new stock."""
+    """If 'Add new...' was picked, open the Add Stock form and select the new stock.
+    If 'Show all stocks...' was picked, list every stock and keep the previous choice."""
+    if combo.currentData() == SHOW_ALL:
+        fill_stock_combo(combo, previous, stocks_file, show_all=True)
+        combo.showPopup()
+        return
     if combo.currentData() != NEW_STOCK:
         return
     dialog = AddStockDialog(parent, stocks_file)
@@ -147,6 +166,10 @@ class StocksWidget(QWidget):
         self.reload_button.clicked.connect(self.reload)
         for button in (self.add_button, self.notes_button, self.reload_button):
             buttons.addWidget(button)
+        self.show_all = QCheckBox("Show all")
+        self.show_all.setToolTip("Unticked: only the newest stock of each material + solvent, and stocks in use.")
+        self.show_all.toggled.connect(self.reload)
+        buttons.addWidget(self.show_all)
         buttons.addStretch()
         layout.addLayout(buttons)
         self.reload()
@@ -157,9 +180,11 @@ class StocksWidget(QWidget):
             usage = sample_tracking.stock_usage(self.status_dir, self.sources_file)
         except Exception:
             usage = {}
+        shown = None if self.show_all.isChecked() else sample_tracking.latest_stock_ids(stocks, usage)
         grouped = {}
         for row in stocks:
-            grouped.setdefault(row["stock_id"], []).append(row)
+            if shown is None or row["stock_id"] in shown:
+                grouped.setdefault(row["stock_id"], []).append(row)
         self.table.setRowCount(len(grouped))
         for index, (stock_id, rows) in enumerate(grouped.items()):
             contents = " + ".join(" ".join(str(v) for v in (r["material"], r.get("concentration", ""), r.get("units", ""))

@@ -44,5 +44,17 @@ in `master_usdl_coordinator.py`. Robot control is in `North_Safe.py`, the reader
   simulation; delivery failures are warnings, not errors. Use `_send_workflow_slack` from the
   template. Don't change the scheduler's started/finished/failed message format.
 - **Errors:** use `pause_after_error(...)`; attempt hardware cleanup before reporting an interrupt.
+- **No `raise` once the run starts.** In simulation a raise is information; live it ends the
+  experiment. Check everything in the pre-run validation (config, vials and volumes, plate,
+  protocol files, the plan); that is the only place to raise. Mark the run start in `execute()`
+  with `# --- RUN STARTS ... ---` (see the template); `software_tests/test_workflow_no_mid_run_raise.py`
+  fails on any raise the run can reach. After it: do the helpful thing where possible (refill,
+  re-plan), otherwise `logger.warning` and continue. North_Safe catches physical problems.
+- **Targets are not limits.** A level like "refill below 4 mL" says when to try to refill; it
+  must never stop a draw the vial can give. Don't add workflow checks stricter than North_Safe's.
+- **Require only what is used.** Optional resources (refill vials, extra stocks) are optional
+  settings (`None` / `[]`); never make the user add a dummy vial to pass validation.
+- **Values chosen during the run** (adaptive levels, fits) can differ from simulation. If a
+  mid-run plan fails, fall back to the plan checked before the run, with a warning.
 - Don't make backup copies of files; git history is the backup. No files in the repository root. Update CHANGELOG.md only
   for significant user-visible changes.

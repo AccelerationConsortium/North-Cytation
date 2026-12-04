@@ -234,6 +234,20 @@ def stock_choices(stocks):
     return choices
 
 
+def latest_stock_ids(stocks, keep=()):
+    """Stock IDs the GUI shows by default: for each set of materials + solvent (case ignored), only
+    the stock added last to the file; plus every ID in ``keep`` (e.g. stocks in use). Display only."""
+    grouped = {}
+    for row in stocks:
+        grouped.setdefault(row["stock_id"], []).append(row)
+    latest = {}
+    for stock_id, rows in grouped.items():  # file order: a later stock replaces an earlier one
+        key = (tuple(sorted(str(r["material"]).strip().lower() for r in rows)),
+               str(rows[0].get("solvent") or "").strip().lower())
+        latest[key] = stock_id
+    return set(latest.values()) | (set(keep) & set(grouped))
+
+
 @_locked_stocks
 def update_stock_notes(stock_id, notes, path=None):
     """Change only the notes of one stock (all its component rows). Everything else is history."""

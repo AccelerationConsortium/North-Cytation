@@ -138,8 +138,8 @@ class MultiDyePlanTests(unittest.TestCase):
                 self.assertEqual(shakes, [expected] + [None] * 7)  # 4 trips at each of 2 read times
         self.assertEqual(workflow.shake_seconds({}), workflow.SHAKE_SECONDS)  # older configs: default
         for bad in (-1, 4000, "300", True):
-            with self.assertRaises(ValueError):
-                workflow.shake_seconds({"SHAKE_SECONDS": bad})
+            with self.assertRaisesRegex(ValueError, "SHAKE_SECONDS"):  # refused before the run
+                build_plan(config(SHAKE_SECONDS=bad))
 
     def test_unknown_read_and_missing_plate_size_are_refused(self):
         with self.assertRaisesRegex(ValueError, "no dye in this run"):

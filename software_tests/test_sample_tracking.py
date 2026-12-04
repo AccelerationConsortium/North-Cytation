@@ -427,3 +427,17 @@ def test_vial_liquid_uses_the_workflows_liquid_then_the_stock_and_never_guesses(
                       ("nope", "not in")]:
         with pytest.raises(ValueError, match=why):
             vial_liquid(vials, vial, None, stocks)
+
+
+def test_latest_stock_ids_hide_older_versions_unless_kept():
+    rows = [
+        {"stock_id": "PYRENE-001", "material": "pyrene", "solvent": "ethanol"},
+        {"stock_id": "PYRENE-002", "material": "pyrene", "solvent": "DMSO"},
+        {"stock_id": "PYRENE-004", "material": "Pyrene", "solvent": "Ethanol"},
+        {"stock_id": "MIX-001", "material": "SDS", "solvent": "water"},
+        {"stock_id": "MIX-001", "material": "dye", "solvent": "water"},
+        {"stock_id": "SDS-001", "material": "SDS", "solvent": "water"},
+    ]
+    assert st.latest_stock_ids(rows) == {"PYRENE-002", "PYRENE-004", "MIX-001", "SDS-001"}
+    assert "PYRENE-001" in st.latest_stock_ids(rows, keep={"PYRENE-001", "NOT-A-STOCK"})
+    assert "NOT-A-STOCK" not in st.latest_stock_ids(rows, keep={"NOT-A-STOCK"})

@@ -224,6 +224,24 @@ class NorthProtocolMeasurementTests(unittest.TestCase):
             self.assertTrue(any('Measured:' in message for message in messages))
             self.assertTrue(any('Quality check:' in message for message in messages))
 
+    def test_blowout_only_when_condition_changes(self):
+        with self.protocol.workflow_session(self.lash, self.config, 'water'):
+            state = self.protocol.initialize({'experiment': {'liquid': 'water'}})
+            other = deepcopy(self.parameters)
+            other['blowout_vol'] = self.parameters['blowout_vol'] + 0.1
+
+            def blowouts():
+                return [c for c in self.robot.dispense_into_vial.call_args_list if c.args[1] == 0.0]
+            self.robot.reset_mock()
+            self.protocol.measure(state, 0.02, self.parameters)  # first: conditioning already blew out
+            self.protocol.measure(state, 0.02, self.parameters)  # replicate
+            self.assertEqual(blowouts(), [])
+            self.protocol.measure(state, 0.02, other)  # new parameters
+            self.protocol.measure(state, 0.02, other)  # replicate
+            self.protocol.measure(state, 0.03, other)  # new volume
+            self.assertEqual(len(blowouts()), 2)
+            self.assertEqual(blowouts()[0].kwargs['parameters'].blowout_vol, 0.5)
+
     def test_session_seed_restarts_noise_without_using_global_random(self):
         expected_random = random.Random(30)
         expected = [0.02 * 0.995 + 0.004 + expected_random.uniform(-0.001, 0.001) * 0.02
@@ -653,7 +671,13 @@ class WorkflowExecutionTests(unittest.TestCase):
         self.robot.c9.network.disconnect.assert_called_once()
         self.assertEqual(self.robot.remove_pipet.call_count, 2)
         self.assertEqual(self.robot.aspirate_from_vial.call_count, len(echoes) + 8)
-        self.assertEqual(self.robot.dispense_into_vial.call_count, len(echoes) + 8)
+        dispenses = self.robot.dispense_into_vial.call_args_list
+        blowouts = [c for c in dispenses if c.args[1] == 0.0]  # condition-change blowouts (0 mL + air)
+        self.assertEqual(len(dispenses) - len(blowouts), len(echoes) + 8)
+        self.assertTrue(blowouts)
+        for call in blowouts:
+            self.assertEqual(call.kwargs['parameters'].blowout_vol, 0.5)
+            self.assertFalse(call.kwargs['record_measurement'])
         calls = self.robot.aspirate_from_vial.call_args_list
         self.assertEqual(calls[0].args, (self.config['TARGET_VIAL'],
                                        self.config['VOLUME_TARGETS_ML'][0] * 1.2))

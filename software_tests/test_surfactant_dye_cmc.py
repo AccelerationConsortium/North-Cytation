@@ -74,7 +74,7 @@ class SurfactantDyeCmcPlanTests(unittest.TestCase):
         wells = build_plan(config(BLOCKS=[b], BATCH_SCHEDULES_MIN=[[0]], WELLPLATE_TYPE="48 WELL PLATE",
                                   READS=["intensity"], RANDOMIZED_ORDER=False, **NO_PAUSE))["wells"]
         self.assertEqual(wells.well_position.iloc[0], "A1")
-        with self.assertRaisesRegex(ValueError, "free on the plate"):
+        with self.assertRaisesRegex(ValueError, "wells needed, the plate has"):
             build_plan(config(WELLPLATE_TYPE="48 WELL PLATE", READS=["intensity"]))
         with self.assertRaisesRegex(ValueError, "no 48 WELL PLATE version"):
             build_plan(config(WELLPLATE_TYPE="48 WELL PLATE"))
@@ -351,6 +351,39 @@ class SurfactantDyeCmcPlanTests(unittest.TestCase):
         # Vial 1 gives down to its reserve, vial 2 the rest of the fill.
         self.assertEqual(calls, [("SDS_refill_1", 0.5), ("SDS_refill_2", 3.0)])  # 1 mL reserve
         self.assertAlmostEqual(volumes[c["SURFACTANT_STOCK_VIAL"]], workflow.STOCK_REFILL_TO_ML)
+
+    def test_no_surfactant_refill_vial(self):
+        # REQ-BDCB70: a run with one sample vial and no refill needs no dummy refill vial.
+        for none in (None, []):
+            c = config(SURFACTANT_REFILL_VIAL=none)
+            plan = build_plan(c)
+            stock = c["SURFACTANT_STOCK_VIAL"]
+            self.assertNotIn(stock, workflow.refillable(c))
+            self.assertNotIn(stock, workflow.refill_table(c, plan["recipes"]))  # used down to the reserve
+            demand = total_demand(plan)
+            names = set(demand) | {c["SOLVENT_REFILL_VIAL"]}
+            inventory = pd.DataFrame({"vial_volume": {n: 20.0 for n in names}})
+            for name in plan["recipes"].name:
+                inventory.loc[name, "vial_volume"] = 0.0
+            inventory.loc[stock, "vial_volume"] = demand[stock] + workflow.STOCK_RESERVE_ML
+            workflow.check_vials(c, plan, inventory)  # just enough
+            inventory.loc[stock, "vial_volume"] -= 0.1
+            with self.assertRaisesRegex(ValueError, "no SURFACTANT_REFILL_VIAL"):
+                workflow.check_vials(c, plan, inventory)
+
+    def test_empty_refill_vial_warns_and_the_draw_goes_ahead(self):
+        # EXP-49C698E08853 (2026-12-03): the run stopped with 5.8 mL in the stock for a 2.3 mL
+        # draw, because the refill vial was empty. The refill level is when to refill, not a limit.
+        from types import SimpleNamespace
+        from unittest import mock
+        c = config()
+        volumes = {c["SURFACTANT_STOCK_VIAL"]: 5.828, c["SURFACTANT_REFILL_VIAL"]: 0.0}
+        robot = SimpleNamespace(get_vial_info=lambda v, k: volumes[v],
+                                refill_vial=mock.Mock(side_effect=AssertionError("nothing to refill from")))
+        lash = SimpleNamespace(nr_robot=robot, logger=mock.Mock())
+        table = workflow.refill_table(c, pd.DataFrame(columns=["name", "component", "volume_ml"]))
+        workflow.ensure_volume(lash, c, c["SURFACTANT_STOCK_VIAL"], 2.256, table)  # no raise
+        self.assertIn("could not refill", lash.logger.warning.call_args[0][0])
 
     def test_check_counts_every_refill_vial(self):
         c = config(SURFACTANT_REFILL_VIAL=["SDS_refill_1", "SDS_refill_2"])

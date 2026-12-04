@@ -134,6 +134,11 @@ def validate_experiment(config, lash_e):
     requirements. ConfigManager owns loading and required-key validation;
     this function does not load, merge or change configuration.
 
+    This is the place to raise: check here everything a later step relies on
+    (vials and volumes, plate, protocol files, plans), so nothing fails mid-run.
+    Only require what the experiment uses: optional resources (a refill vial, a
+    second stock) are optional settings (None / []), never dummy vials.
+
     """
     if not isinstance(config["SIMULATE"], bool):
         raise ValueError("SIMULATE must be a boolean.")
@@ -191,6 +196,11 @@ def execute(config=None, show_gui=True):
     try:
         lash_e.nr_robot.home_robot_components()
         validate_experiment(c, lash_e)
+        # --- RUN STARTS: no raise below (warn and continue; North_Safe handles physical errors) ---
+        # From here a raise ends a live experiment. Do the helpful thing where you can
+        # (refill, re-plan) and otherwise logger.warning(...) and carry on. Don't re-check
+        # volumes North_Safe checks itself, and never treat a target (e.g. "refill below
+        # 4 mL") as a limit. software_tests/test_workflow_no_mid_run_raise.py enforces this.
         if c["VALIDATE_LIQUIDS"] or c["VALIDATION_ONLY"]:
             from pipetting_data.embedded_liquid_validations import run_liquid_validations
 
@@ -302,7 +312,7 @@ def execute(config=None, show_gui=True):
             # in workflows/fluorescence_calibration_workflow.py for an example).
             logger.info("Simulate mode: no real measurement data returned")
         elif data is None:
-            raise RuntimeError("No measurement data returned")
+            logger.warning("No measurement data returned; continuing without it")
         else:
             logger.info(f"Measurement data collected for {len(well_indices)} wells")
 

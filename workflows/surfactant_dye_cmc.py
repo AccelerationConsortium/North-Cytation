@@ -72,7 +72,7 @@ PLATE_KIND = "fluorescence"        # fluorescence = black PS, clear bottom; clea
 # stock_uM for a dye, to override).
 SURFACTANT = "SDS"                  # liquids.yaml name; also the substock name prefix
 SURFACTANT_STOCK_VIAL = "SDS_stock"
-SURFACTANT_REFILL_VIAL = "SDS_refill"  # same stock; tops up SURFACTANT_STOCK_VIAL (one vial or a list, used in order)
+SURFACTANT_REFILL_VIAL = "SDS_refill"  # same stock; tops up SURFACTANT_STOCK_VIAL (one vial, a list used in order, or null for none)
 SURFACTANT_CMC_MM = 8.6
 # Dyes, all in DYE_SOLVENT: one entry per dye ({dye, stock_vial}); dyes are named as in
 # robot_state/measurements.yaml. Several dyes share one plate.
@@ -170,7 +170,7 @@ _CONFIG_DOCS = {
                    "unit": None, "affects": ["liquids"], "ask": True},
     "SURFACTANT_STOCK_VIAL": {"description": "Vial holding the surfactant stock.", "unit": None,
                               "affects": ["vials"]},
-    "SURFACTANT_REFILL_VIAL": {"description": "Vial(s) of the same surfactant stock that top up SURFACTANT_STOCK_VIAL: one name or a list, used in order (e.g. two closed 8 mL vials).",
+    "SURFACTANT_REFILL_VIAL": {"description": "Vial(s) of the same surfactant stock that top up SURFACTANT_STOCK_VIAL: one name or a list, used in order (e.g. two closed 8 mL vials); null or [] when there is none (the stock is then used down to STOCK_RESERVE_ML).",
                                "unit": None, "affects": ["vials", "liquids"]},
     "SURFACTANT_CMC_MM": {"description": "Expected CMC (a guess is fine); surfactant_x_cmc and "
                                          "surfactant_around_cmc levels are set from it. Null when no "
@@ -264,11 +264,7 @@ _OPTIONAL_CONFIG_KEYS = _FIXED + ("SHAKE_SECONDS",)
 def shake_seconds(c):
     """Seconds to shake before each batch's first read, or None for no shake."""
     seconds = c.get("SHAKE_SECONDS", SHAKE_SECONDS)
-    if seconds is None or seconds == 0:
-        return None
-    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= 3600:
-        raise ValueError("SHAKE_SECONDS must be 0 (no shake) or up to 3600 seconds")
-    return seconds
+    return None if seconds is None or seconds == 0 else seconds  # checked by validate_config
 
 
 def _fixed(c, key):
@@ -284,16 +280,26 @@ _COMPONENTS = ("water", "solvent", "surfactant", "dye")
 # PLANNING (no hardware)
 # ============================================================================
 
-def plate_layout(plate_type):
-    """dict(wells, columns, max_ul) for a plate type, from robot_state/wellplates.yaml."""
+def _wellplates():
     import yaml
     with open(_WELLPLATES_FILE) as f:
-        plates = yaml.safe_load(f)
+        return yaml.safe_load(f)
+
+
+def validate_plate_type(plate_type):
+    """Pre-run: the plate type is in robot_state/wellplates.yaml and has a row layout."""
+    plates = _wellplates()
     if plate_type not in plates:
         raise ValueError(f"Unknown WELLPLATE_TYPE {plate_type!r}; see {_WELLPLATES_FILE.name}")
     wells = int(plates[plate_type]["num_wells"])
     if wells not in _COLUMNS_BY_WELLS:
         raise ValueError(f"No row layout for a {wells}-well plate")
+
+
+def plate_layout(plate_type):
+    """dict(wells, columns, max_ul) for a plate type (checked by validate_plate_type)."""
+    plates = _wellplates()
+    wells = int(plates[plate_type]["num_wells"])
     return dict(wells=wells, columns=_COLUMNS_BY_WELLS[wells],
                 max_ul=float(plates[plate_type]["max_volume_per_well"]) * 1000)
 
@@ -515,11 +521,11 @@ def validate_from_round(c, b, where):
 
 
 def validate_refill_vials(c):
-    value = c["SURFACTANT_REFILL_VIAL"]
-    names = [value] if isinstance(value, str) else value
-    if not isinstance(names, list) or not names or not all(isinstance(n, str) and n for n in names) \
+    value = c["SURFACTANT_REFILL_VIAL"]  # optional: null or [] = no refill vial
+    names = [] if value is None else [value] if isinstance(value, str) else value
+    if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names) \
             or len(set(names)) != len(names):
-        raise ValueError("SURFACTANT_REFILL_VIAL must be a vial name or a list of different vial names")
+        raise ValueError("SURFACTANT_REFILL_VIAL must be a vial name, a list of different vial names, or null")
     # Dye substocks draw solvent straight from the SOLVENT_REFILL_VIAL vials, in order.
     value = c["SOLVENT_REFILL_VIAL"]
     names = [value] if isinstance(value, str) else value
@@ -574,10 +580,24 @@ def validate_dyes(c):
         conc = d["stock_uM"]
         if isinstance(conc, bool) or not isinstance(conc, (int, float)) or not math.isfinite(conc) or conc <= 0:
             raise ValueError(f"{where}: stock concentration must be positive (got {conc!r})")
-    read_protocols(c)  # every read resolves, and exists for this plate size
+    validate_reads(c)
+
+
+def validate_reads(c):
+    """Pre-run: every read resolves and exists for this plate size, one read per kind per dye."""
+    for dye, reads in read_protocols(c).items():
+        labels = [r[0] for r in reads]
+        if dye != PLATE_READS and len(set(labels)) != len(labels):
+            raise ValueError(f"Dye {dye!r}: two reads of the same kind ({labels}); READS takes one per kind")
+    for read in c["READS"]:
+        if read not in measurements.table()["protocols"] and not any(
+                measurements.dye(d["dye"])["reads"].get(read) for d in dye_entries(c)):
+            raise ValueError(f"READS {read!r}: no dye in this run has that kind of read, and it is not a protocol "
+                             f"in {measurements.FILE.name}")
 
 
 def validate_config(c):
+    validate_plate_type(c["WELLPLATE_TYPE"])
     layout = plate_layout(c["WELLPLATE_TYPE"])
     # With an evaporating dye solvent, the dye goes on top of the total until it evaporates.
     most = c["TOTAL_VOLUME_UL"] + (c["DYE_VOLUME_UL"] if c["DYE_SOLVENT_EVAPORATES"] else 0.0)
@@ -611,7 +631,10 @@ def validate_config(c):
             raise ValueError("Each BATCH_SCHEDULES_MIN list must start at 0 and increase")
     validate_blocks(c)
     validate_pauses(c)
-    shake_seconds(c)
+    seconds = shake_seconds(c)
+    if seconds is not None and (isinstance(seconds, bool) or not isinstance(seconds, (int, float))
+                                or not 0 < seconds <= 3600):
+        raise ValueError("SHAKE_SECONDS must be 0 (no shake) or up to 3600 seconds")
     validate_refill_vials(c)
     if _fixed(c, "PLATE_KIND") not in ("fluorescence", "clear"):
         raise ValueError("PLATE_KIND must be fluorescence (black, clear bottom) or clear")
@@ -667,14 +690,17 @@ def round_recommendations(c, results=None):
             mine = results[(results.block == spec["block"]) & (results.dye == dye) & (results.dye_uM > 0)]
             if not mine.empty:
                 rows = mine[mine.timepoint_min == mine.timepoint_min.min()]
+        column = measurements.metric_column(dye)
+        warnings = []
+        if rows is not None and (column not in rows or rows[column].notna().sum() < 5):
+            warnings = [f"{spec['block']!r} results have too few {column} values to fit; "
+                        "using the pre-run (provisional) levels"]
+            rows = None
         if rows is None:
             x = np.linspace(math.log10(min(levels)), math.log10(top), spec["levels"])
             out[b["name"]] = dict(levels=[float(v) for v in 10 ** x], decision="provisional", fit=None,
-                                  warnings=[], source=spec["block"], dye=dye, read_min=None)
+                                  warnings=warnings, source=spec["block"], dye=dye, read_min=None)
             continue
-        column = measurements.metric_column(dye)
-        if column not in rows:
-            raise ValueError(f"Block {b['name']!r}: {spec['block']!r} results have no {column} column")
         rec = recommend(rows.surfactant_mM.to_numpy(), rows[column].to_numpy(),
                         measurements.cmc_direction(dye), top, spec["levels"])
         out[b["name"]] = dict(rec, source=spec["block"], dye=dye, read_min=float(rows.timepoint_min.iloc[0]))
@@ -766,9 +792,7 @@ def _plot_round1(c, results, rec, path):
 
 def assign_wells(targets, used, rng, layout):
     """Give each target a free well: random free wells if rng, else the next free ones."""
-    free = [i for i in range(layout["wells"]) if i not in used]
-    if len(targets) > len(free):
-        raise ValueError(f"{len(targets)} wells needed, {len(free)} free on the plate")
+    free = [i for i in range(layout["wells"]) if i not in used]  # enough: check_targets (pre-run)
     chosen = list(rng.permutation(free)[:len(targets)]) if rng is not None else free[:len(targets)]
     targets = targets.reset_index(drop=True).copy()
     targets["well_index"] = [int(i) for i in chosen]
@@ -780,11 +804,8 @@ def plan_batch(c, batch, sources, used_wells, rng, results=None):
     """Plan one batch: (wells, sources after it, recipes to make first)."""
     every = pd.concat([t for t in (configured_targets(c), extra_block_targets(c, batch, results))
                        if not t.empty], ignore_index=True)
-    if every.dye.isna().any():  # rows from extra_block_targets may leave the dye out
-        entries = dye_entries(c)
-        if len(entries) > 1:
-            raise ValueError("With several DYES, every target row needs a dye")
-        every["dye"] = every.dye.fillna(entries[0]["dye"])
+    if every.dye.isna().any():  # only with one dye (check_targets, pre-run)
+        every["dye"] = every.dye.fillna(dye_entries(c)[0]["dye"])
     targets = every[every.batch == batch]
     if targets.empty:
         return targets, sources, pd.DataFrame()
@@ -989,6 +1010,18 @@ def reused_recipes(reused):
                                  "diluent_ml", "volume_ml", "batch"])
 
 
+def check_targets(c):
+    """Pre-run: every target has a dye (several DYES) and all wells fit on the plate.
+    Round-2 blocks are counted at their configured number of levels."""
+    every = pd.concat([t for t in [configured_targets(c)] + [extra_block_targets(c, b, None)
+                       for b in range(1, len(c["BATCH_SCHEDULES_MIN"]) + 1)] if not t.empty], ignore_index=True)
+    if every.dye.isna().any() and len(dye_entries(c)) > 1:
+        raise ValueError("With several DYES, every target row needs a dye")
+    wells = plate_layout(c["WELLPLATE_TYPE"])["wells"]
+    if len(every) > wells:
+        raise ValueError(f"{len(every)} wells needed, the plate has {wells}")
+
+
 def build_plan(config, reused=None):
     """Plan every configured batch without hardware.
 
@@ -998,6 +1031,7 @@ def build_plan(config, reused=None):
     """
     c = resolve_stocks(config)
     validate_config(c)
+    check_targets(c)
     rng = np.random.default_rng(_fixed(c, "RANDOMIZATION_SEED")) if _fixed(c, "RANDOMIZED_ORDER") else None
     sources, used = starting_sources(c, reused), set()
     all_wells, all_recipes, batch_sources = [], [], {}
@@ -1051,17 +1085,10 @@ def read_protocols(c):
             if p is None or p["scope"] == "plate":
                 continue
             reads.append(entry(p))
-        labels = [r[0] for r in reads]
-        if len(set(labels)) != len(labels):
-            raise ValueError(f"Dye {d['dye']!r}: two reads of the same kind ({labels}); READS takes one per kind")
         out[d["dye"]] = reads
     for read in c["READS"]:
         if read in measurements.table()["protocols"] and measurements.protocol(read)["scope"] == "plate":
             plate.append(entry(measurements.protocol(read)))
-        elif read not in measurements.table()["protocols"] and not any(
-                measurements.dye(d["dye"])["reads"].get(read) for d in dye_entries(c)):
-            raise ValueError(f"READS {read!r}: no dye in this run has that kind of read, and it is not a protocol "
-                             f"in {measurements.FILE.name}")
     if plate:
         out[PLATE_READS] = plate
     return out
@@ -1139,7 +1166,7 @@ def spectrum_to_long(raw, label):
     frame = raw.dropna(how="all").copy()
     frame.columns = [col[1] if isinstance(col, tuple) else col for col in frame.columns]
     if "Wavelengths" not in frame.columns:
-        raise ValueError(f"{label}: no Wavelengths column; is it a Spectrum protocol?")
+        return None  # not a spectrum: the caller warns and skips it
     long = frame.melt(id_vars="Wavelengths", var_name="well_position", value_name="value")
     long["well_position"] = long.well_position.map(_well_label)
     long.insert(1, "protocol", label)
@@ -1160,14 +1187,16 @@ def raw_to_columns(raw, label):
 # ============================================================================
 
 def _vial_list(value):
-    """A refill setting as a list: one vial name or a list of them (used in order)."""
-    return [value] if isinstance(value, str) else list(value)
+    """A refill setting as a list: one vial name, a list of them (used in order), or None (none)."""
+    return [] if value is None else [value] if isinstance(value, str) else list(value)
 
 
 def refillable(c):
-    """{working vial: [refill vials, used in order]} for vials topped up from refill vials."""
-    return {c["SURFACTANT_STOCK_VIAL"]: _vial_list(c["SURFACTANT_REFILL_VIAL"]),
-            c["DYE_SOLVENT_VIAL"]: _vial_list(c["SOLVENT_REFILL_VIAL"])}
+    """{working vial: [refill vials, used in order]} for vials topped up from refill vials.
+    A vial with no refill vials is left out: it is never refilled (used down to STOCK_RESERVE_ML)."""
+    out = {c["SURFACTANT_STOCK_VIAL"]: _vial_list(c["SURFACTANT_REFILL_VIAL"]),
+           c["DYE_SOLVENT_VIAL"]: _vial_list(c["SOLVENT_REFILL_VIAL"])}
+    return {vial: refills for vial, refills in out.items() if refills}
 
 
 def refill_table(c, recipes):
@@ -1222,6 +1251,12 @@ def check_vials(c, plan, inventory):
         have = inventory.loc[d["stock_vial"], "vial_volume"]
         if need + reserve > have + 1e-9:
             raise ValueError(f"{d['stock_vial']}: needs {need:.2f} mL + {reserve:g} mL reserve, has {have:.2f} mL")
+    stock = c["SURFACTANT_STOCK_VIAL"]
+    if stock not in refills and demand.get(stock, 0.0) > 0:  # no refill vial: the stock covers the run
+        have = inventory.loc[stock, "vial_volume"]
+        if demand[stock] + reserve > have + 1e-9:
+            raise ValueError(f"{stock}: needs {demand[stock]:.2f} mL + {reserve:g} mL reserve, has {have:.2f} mL "
+                             "(no SURFACTANT_REFILL_VIAL)")
     for vial, refills_for in refills.items():
         # The refill vials cover what the working vial can't, plus anything drawn from them directly.
         from_working = inventory.loc[vial, "vial_volume"] - _fixed(c, "STOCK_REFILL_BELOW_ML")
@@ -1266,22 +1301,27 @@ def _solvent_vial_for(lash_e, c, planned, need_ml):
 
 
 def ensure_volume(lash_e, c, vial, need_ml, table):
-    """Make sure vial can give need_ml without going below its refill level,
-    refilling it the way its refill_table row says."""
+    """Before drawing need_ml from vial: if the draw would take it below its refill level,
+    refill it the way its refill_table row says, where possible. The refill level is only
+    when to refill, not a limit: if the vial cannot be refilled (never refilled, refill vials
+    empty) this warns and the draw goes ahead. North_Safe stops a draw the vial cannot give."""
     rule = _rule(c, table, vial)
     fill, below = rule["fill_ml"], rule["below_ml"]
     current = _volume(lash_e, vial)
     if current - need_ml >= below - 1e-9:
         return
     if fill is None:
-        raise RuntimeError(f"{vial}: needs {need_ml:.3f} mL above {below:g} mL, has {current:.3f} mL "
-                           "and is never refilled")
-    if fill - need_ml < below - 1e-9:
-        raise RuntimeError(f"{vial}: one draw of {need_ml:.3f} mL is more than a fill can give")
+        lash_e.logger.warning(f"{vial}: drawing {need_ml:.3f} mL of {current:.3f} mL takes it below "
+                              f"{below:g} mL; it is not refilled")
+        return
     if rule["how"] == "recipe":
         r = rule["recipe"]
-        parent_ml, diluent_ml = top_up(fill, r.parent_ml / r.volume_ml, current,
-                                       _fixed(c, "SUBSTOCK_MIN_TRANSFER_UL") / 1000, _VIAL_CAPACITY_ML)
+        try:
+            parent_ml, diluent_ml = top_up(fill, r.parent_ml / r.volume_ml, current,
+                                           _fixed(c, "SUBSTOCK_MIN_TRANSFER_UL") / 1000, _VIAL_CAPACITY_ML)
+        except ValueError as e:
+            lash_e.logger.warning(f"{vial}: cannot top up ({e}); drawing {need_ml:.3f} mL of {current:.3f} mL")
+            return
         _add_to_substock(lash_e, c, r, parent_ml, diluent_ml, table, "Topping up")
     elif rule["how"] == "reservoir":
         lash_e.nr_robot.refill_vial(vial, fill, reservoir=_fixed(c, "WATER_RESERVOIR"), liquid="water")
@@ -1298,8 +1338,8 @@ def ensure_volume(lash_e, c, vial, need_ml, table):
                 break
     after = _volume(lash_e, vial)
     if after - need_ml < below - 1e-9:
-        raise RuntimeError(f"{vial}: still too little after refilling ({after:.3f} mL "
-                           f"for a {need_ml:.3f} mL draw above {below:g} mL)")
+        lash_e.logger.warning(f"{vial}: could not refill to {fill:g} mL (refill vials low); drawing "
+                              f"{need_ml:.3f} mL of {after:.3f} mL, below its {below:g} mL refill level")
 
 
 def make_substocks(lash_e, c, recipes, table):
@@ -1428,7 +1468,9 @@ def measure_batch(lash_e, c, wells, batch, reads, rng, output_dir, earlier=None)
             channels = rest[0] if rest else None
             if raw is None:
                 if not lash_e.simulate:
-                    raise RuntimeError(f"No plate data for batch {batch}, t={minutes} min")
+                    lash_e.logger.warning(f"No plate data for {label}, batch {batch}, t={minutes} min; "
+                                          "continuing without it")
+                    continue
                 part = (simulate_spectrum(group_wells, label, rng) if kind == "spectrum"
                         else simulate_read(group_wells, label, c, rng, dye, channels))
             else:
@@ -1436,9 +1478,16 @@ def measure_batch(lash_e, c, wells, batch, reads, rng, output_dir, earlier=None)
                 # measure_wellplate labels each protocol's columns rep1_<protocol file stem>
                 part = raw[[col for col in raw.columns if col[0] == f"rep1_{stem}"]]
                 if part.empty:
-                    raise RuntimeError(f"No columns for {stem} in the plate data")
+                    lash_e.logger.warning(f"No columns for {stem} in the plate data (batch {batch}, "
+                                          f"t={minutes} min); continuing without it")
+                    continue
             if kind == "spectrum":
-                save_spectra(spectrum_to_long(part, label), group_wells, batch, minutes, read_at_holder[-1], output_dir)
+                long = spectrum_to_long(part, label)
+                if long is None:
+                    lash_e.logger.warning(f"{label}: no Wavelengths column (is it a Spectrum protocol?); "
+                                          f"batch {batch}, t={minutes} min not saved")
+                    continue
+                save_spectra(long, group_wells, batch, minutes, read_at_holder[-1], output_dir)
                 continue
             columns = raw_to_columns(part, label)
             missing = [ch for ch in channels or [] if f"{label}_{ch}" not in columns]
@@ -1671,7 +1720,7 @@ def execute(config=None, show_gui=True):
         except ValueError:
             raise ValueError(f"Load a {c['WELLPLATE_TYPE']} in the source stack before starting") from None
 
-
+        # --- RUN STARTS: no raise below (warn and continue; North_Safe handles physical errors) ---
         mode = "SIMULATION" if lash_e.simulate else "LIVE"
         output_dir = (Path(__file__).resolve().parents[1] / "output" / _WORKFLOW_NAME /
                       f"{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}_{mode}_wells-{len(plan['wells'])}")
@@ -1702,11 +1751,21 @@ def execute(config=None, show_gui=True):
         lash_e.grab_new_wellplate()
         for batch in range(1, len(c["BATCH_SCHEDULES_MIN"]) + 1):
             so_far = pd.concat(results, ignore_index=True) if results else None
-            wells, planned, recipes = plan_batch(c, batch, sources, used, rng, so_far)
+            try:
+                wells, planned, recipes = plan_batch(c, batch, sources, used, rng, so_far)
+            except Exception as e:  # e.g. a round-2 fit that cannot be planned: keep the run going
+                logger.warning(f"Batch {batch}: could not plan from earlier results ({type(e).__name__}: {e}); "
+                               "using the pre-run (provisional) levels")
+                wells, planned, recipes = plan_batch(c, batch, sources, used, rng)
             if wells.empty:
                 continue
             logger.info(f"Batch {batch}: {len(wells)} wells, {len(recipes)} new substocks")
-            for name, rec in save_recommendations(c, so_far, output_dir, batch).items():
+            try:
+                recs = save_recommendations(c, so_far, output_dir, batch)
+            except Exception as e:
+                logger.warning(f"Batch {batch}: could not save the round-2 recommendation ({type(e).__name__}: {e})")
+                recs = {}
+            for name, rec in recs.items():
                 levels = ", ".join(f"{v:.3g}" for v in rec["levels"])
                 logger.info(f"Block {name}: {rec['decision']} from {rec['source']} ({rec['dye']}); "
                             f"levels {levels} mM")

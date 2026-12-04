@@ -59,6 +59,9 @@ LIQUIDS = load_liquids()
 
 SCALE_SETTLE_MAX_SECONDS = 15.0
 SCALE_SETTLE_CHECK_SECONDS = 2.0
+# Air blown through a reused tip when the condition (volume or parameters) changes, so liquid
+# left by the previous condition is not measured as part of the next one. Same as conditioning.
+CONDITION_CHANGE_BLOWOUT_ML = 0.5
 
 
 from pipetting_data.pipetting_parameters import PipettingParameters
@@ -428,6 +431,25 @@ class HardwareCalibrationProtocol(CalibrationProtocolBase):
             )
         return is_acceptable
 
+    def _blowout_on_condition_change(self, state, volume_mL, params):
+        """With a reused tip, blow out into the target vial when the volume or parameters differ from
+        the previous measurement. Replicates of one condition share their residue (real error); a new
+        condition must not inherit the last one's. The first measurement follows conditioning, which
+        already ends with a blowout."""
+        condition = (volume_mL, repr(sorted(params.items())))
+        previous = state.get('last_condition')
+        state['last_condition'] = condition
+        if previous is None or previous == condition or LIQUIDS[state['liquid']]['refill_pipets']:
+            return
+        lash_e = state['lash_e']
+        self._report(f"    New condition: blowing out {CONDITION_CHANGE_BLOWOUT_ML:g} mL of air before measuring")
+        lash_e.nr_robot.dispense_into_vial(
+            state['measurement_vial'], 0.0,
+            parameters=PipettingParameters(dispense_wait_time=0.0, blowout_vol=CONDITION_CHANGE_BLOWOUT_ML),
+            record_measurement=False)
+        if not state['simulate']:
+            self._wait_for_scale_stability(lash_e)
+
     def _wait_for_scale_stability(self, lash_e):
         """Wait for stable scale readings after conditioning, bounded by a timeout."""
         deadline = time.monotonic() + SCALE_SETTLE_MAX_SECONDS
@@ -500,6 +522,7 @@ class HardwareCalibrationProtocol(CalibrationProtocolBase):
 
         # Check if we need to swap vials before pipetting
         self._check_and_swap_vials(state, swap_enabled=state.get('swap_enabled', False))
+        self._blowout_on_condition_change(state, volume_mL, params)
         
         results = []
         lash_e = state['lash_e']
