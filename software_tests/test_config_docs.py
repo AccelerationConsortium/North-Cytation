@@ -74,15 +74,38 @@ def config_keys(path):
     return [name for name, included in keys.items() if included]
 
 
+def _names(node, path):
+    """A tuple/list of strings, a name assigned to one, or a + of those (e.g. _FIXED + ("X",))."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _names(node.left, path) + _names(node.right, path)
+    if isinstance(node, ast.Name):
+        for target, value in _assignments(path):
+            if target == node.id:
+                return _names(value, path)
+        return []
+    return list(ast.literal_eval(node))
+
+
+def optional_keys(path):
+    """_OPTIONAL_CONFIG_KEYS: settings a saved config may give even when the default is None
+    (ConfigManager keeps them), so they are real settings and belong in _CONFIG_DOCS."""
+    for target, value in _assignments(path):
+        if target == "_OPTIONAL_CONFIG_KEYS":
+            return _names(value, path)
+    return []
+
+
 @pytest.mark.parametrize("workflow", sorted(ENTRYPOINTS))
 def test_config_docs_cover_config_keys(workflow):
     path = ENTRYPOINTS[workflow]
     keys = config_keys(path)
+    optional = optional_keys(path)  # may be documented (shown) or left out (fixed); never required
     docs = _assigned("_CONFIG_DOCS", path)
     assert keys, f"{workflow} has no detectable config keys"
     assert isinstance(docs, dict), f"{workflow} must declare _CONFIG_DOCS as a literal dict"
-    assert set(docs) == set(keys), {"undocumented": sorted(set(keys) - set(docs)),
-                                    "unknown": sorted(set(docs) - set(keys))}
+    assert set(keys) <= set(docs) <= set(keys) | set(optional), {
+        "undocumented": sorted(set(keys) - set(docs)),
+        "unknown": sorted(set(docs) - set(keys) - set(optional))}
     for key, entry in docs.items():
         assert set(entry) <= FIELDS, (key, sorted(set(entry) - FIELDS))
         assert isinstance(entry.get("description"), str) and entry["description"].strip(), key
