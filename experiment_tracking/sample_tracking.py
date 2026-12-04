@@ -26,6 +26,10 @@ STOCKS_FILE = REPO_ROOT / "status" / "stocks.csv"
 TRANSFERS_FILE = REPO_ROOT / "status" / "transfers.csv"
 
 STOCK_COLUMNS = ["stock_id", "material", "concentration", "units", "solvent", "lot", "made_on", "notes"]
+# Optional last column: the liquids.yaml name a stock is pipetted as. Left out or blank, it is worked
+# out (stock_liquid): the material if it has its own liquid (SDS), else the solvent (water).
+LIQUID_COLUMN = "liquid"
+LIQUIDS_FILE = REPO_ROOT / "robot_state" / "liquids.yaml"
 TRANSFER_COLUMNS = ["time", "run_id", "source", "destination", "amount", "units", "method", "liquid"]
 
 _fallback_logger = logging.getLogger(__name__)
@@ -69,18 +73,79 @@ def next_stock_id(material, stocks):
 
 def add_stock(components, path=None, made_on=None):
     """Add one stock. ``components`` is a list of dicts with material, concentration, units,
-    and optionally solvent, lot and notes. Returns the new stock_id."""
+    and optionally solvent, lot, notes and liquid (a liquids.yaml name, only when the stock pipettes
+    unlike its material/solvent; see stock_liquid). Returns the new stock_id."""
     path = Path(path or STOCKS_FILE)
     if not components:
         raise ValueError("A stock needs at least one component")
+    liquid = next((str(c["liquid"]).strip() for c in components if str(c.get("liquid") or "").strip()), "")
+    if liquid and liquid not in liquid_names():
+        raise ValueError(f"{liquid!r} is not a liquid in {LIQUIDS_FILE.name}")
     stocks = load_stocks(path)
     stock_id = next_stock_id(components[0]["material"], stocks)
     made_on = made_on or datetime.now().strftime("%Y-%m-%d")
     rows = [{"stock_id": stock_id, "material": c["material"], "concentration": c.get("concentration", ""),
              "units": c.get("units", ""), "solvent": c.get("solvent", ""), "lot": c.get("lot", ""),
-             "made_on": made_on, "notes": c.get("notes", "")} for c in components]
-    _append_rows(path, STOCK_COLUMNS, rows)
+             "made_on": made_on, "notes": c.get("notes", ""), LIQUID_COLUMN: liquid} for c in components]
+    columns = _stock_header(path)
+    if liquid and LIQUID_COLUMN not in columns:  # first stock with its own liquid: add the column
+        columns = columns + [LIQUID_COLUMN]
+        _rewrite_stocks(path, stocks, columns)
+    _append_rows(path, columns, [{k: r.get(k, "") for k in columns} for r in rows])
     return stock_id
+
+
+def _stock_header(path):
+    """The stocks file's own columns (older files have no liquid column), else STOCK_COLUMNS."""
+    path = Path(path)
+    if path.exists() and path.stat().st_size:
+        with open(path, newline="", encoding="utf-8") as handle:
+            header = next(csv.reader(handle), None)
+        if header:
+            return header
+    return list(STOCK_COLUMNS)
+
+
+def _rewrite_stocks(path, rows, columns):
+    path = Path(path)
+    temporary = path.with_name(path.name + ".tmp")
+    with open(temporary, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore", restval="")
+        writer.writeheader()
+        writer.writerows(rows)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+
+
+def liquid_names(liquids_file=None):
+    """Names in robot_state/liquids.yaml (empty if the file is missing)."""
+    import yaml
+    path = Path(liquids_file or LIQUIDS_FILE)
+    if not path.exists():
+        return []
+    return list((yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("liquids") or {})
+
+
+def stock_liquid(stock_id, path=None, liquids_file=None):
+    """The liquids.yaml name a stock is pipetted as, or None if it can't be told.
+
+    Its liquid column when set; else its material if that has its own liquid (SDS -> SDS); else its
+    solvent (polymer1 in water -> water). Names match ignoring case. Older stock files without the
+    column work the same way.
+    """
+    names = {n.lower(): n for n in liquid_names(liquids_file)}
+    rows = [r for r in load_stocks(path) if r.get("stock_id") == stock_id]
+    if not rows:
+        return None
+    own = next((str(r.get(LIQUID_COLUMN) or "").strip() for r in rows if str(r.get(LIQUID_COLUMN) or "").strip()), "")
+    if own:
+        return names.get(own.lower(), own)
+    for key in [rows[0].get("material")] + [r.get("solvent") for r in rows]:
+        hit = names.get(str(key or "").strip().lower())
+        if hit:
+            return hit
+    return None
 
 
 def stock_choices(stocks):
@@ -108,14 +173,7 @@ def update_stock_notes(stock_id, notes, path=None):
     for row in rows:
         if row["stock_id"] == stock_id:
             row["notes"] = notes
-    temporary = path.with_name(path.name + ".tmp")
-    with open(temporary, "w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=STOCK_COLUMNS, extrasaction="ignore")
-        writer.writeheader()
-        writer.writerows(rows)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temporary, path)
+    _rewrite_stocks(path, rows, _stock_header(path))  # keeps the file's own columns (e.g. liquid)
 
 
 def stock_usage(status_dir=None, sources_path=None):

@@ -74,3 +74,18 @@ def stock_concentration(vial_file, vial, to, stocks_file=STOCKS_FILE, components
     if pd.isna(row["concentration"]) or pd.isna(row["units"]):
         raise ValueError(f"{vial}: stock {stock_id} has no concentration or units in {Path(stocks_file).name}")
     return convert(row["concentration"], row["units"], to, row["material"], components_file)
+
+
+def vial_liquid(vial_file, vial, default=None, stocks_file=STOCKS_FILE):
+    """The liquids.yaml name to pipette `vial` as: its stock's liquid (sample_tracking.stock_liquid),
+    else `default` (the workflow's own liquid setting). Never raises for missing metadata, so a vial
+    with no stock_id, an older stocks file or an unknown stock keeps the workflow's old behaviour."""
+    try:
+        vials = pd.read_csv(vial_file).set_index("vial_name")
+        stock_id = vials.loc[vial].get("stock_id") if vial in vials.index else None
+        if stock_id is None or pd.isna(stock_id) or not str(stock_id).strip():
+            return default
+        from experiment_tracking.sample_tracking import stock_liquid
+        return stock_liquid(str(stock_id).strip(), stocks_file) or default
+    except (OSError, ValueError, KeyError, ImportError):
+        return default

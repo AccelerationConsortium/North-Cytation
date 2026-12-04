@@ -371,3 +371,55 @@ def test_simulated_transfer_writes_one_row_to_the_sandbox_log(session):
     assert rows[0]["method"] in ("small_tip", "large_tip")
     assert rows[0]["run_id"] == (lash.run_id or "")
     assert not st.TRANSFERS_FILE.exists() or st.TRANSFERS_FILE.stat().st_mtime < (root / "transfers.csv").stat().st_mtime
+
+
+# --- a stock's liquid (optional; older files and workflows keep working) ---------------
+
+def _liquids(tmp_path):
+    path = tmp_path / "liquids.yaml"
+    path.write_text("liquids:\n  water: {}\n  SDS: {}\n  glycerol: {}\n", encoding="utf-8")
+    return path
+
+
+def test_a_stock_liquid_is_worked_out_from_material_then_solvent_in_an_old_file(tmp_path):
+    path = tmp_path / "stocks.csv"
+    path.write_text("stock_id,material,concentration,units,solvent,lot,made_on,notes\n"
+                    "SDS-001,SDS,50,mM,Water,,2026-11-20,\n"
+                    "POLYMER1-001,polymer1,1,mg/mL,water,,2026-12-03,\n"
+                    "DYE-001,dye,1,mM,toluene,,2026-12-03,\n", encoding="utf-8")
+    liquids = _liquids(tmp_path)
+    assert st.stock_liquid("SDS-001", path, liquids) == "SDS"
+    assert st.stock_liquid("POLYMER1-001", path, liquids) == "water"
+    assert st.stock_liquid("DYE-001", path, liquids) is None  # no liquid for toluene in this file
+    assert st.stock_liquid("NOPE-001", path, liquids) is None
+
+
+def test_a_stock_with_its_own_liquid_adds_the_column_and_keeps_old_rows(tmp_path, monkeypatch):
+    path = tmp_path / "stocks.csv"
+    monkeypatch.setattr(st, "LIQUIDS_FILE", _liquids(tmp_path))
+    old = st.add_stock([{"material": "polymer1", "concentration": 1, "units": "mg/mL", "solvent": "water"}], path)
+    assert "liquid" not in path.read_text(encoding="utf-8").splitlines()[0]  # not added until needed
+    thick = st.add_stock([{"material": "polymer2", "concentration": 5, "units": "mg/mL", "solvent": "water",
+                           "liquid": "glycerol"}], path)
+    assert path.read_text(encoding="utf-8").splitlines()[0].endswith(",liquid")
+    assert st.stock_liquid(thick, path) == "glycerol" and st.stock_liquid(old, path) == "water"
+    st.update_stock_notes(thick, "half used", path)
+    assert st.stock_liquid(thick, path) == "glycerol"  # notes edits keep the column
+    with pytest.raises(ValueError, match="not a liquid"):
+        st.add_stock([{"material": "x", "liquid": "honey"}], path)
+
+
+def test_vial_liquid_falls_back_to_the_workflows_own_setting(tmp_path, monkeypatch):
+    from workflows.helpers.stock_units import vial_liquid
+    monkeypatch.setattr(st, "LIQUIDS_FILE", _liquids(tmp_path))
+    stocks = tmp_path / "stocks.csv"
+    stocks.write_text("stock_id,material,concentration,units,solvent,lot,made_on,notes\n"
+                      "POLYMER1-001,polymer1,1,mg/mL,water,,2026-12-03,\n", encoding="utf-8")
+    vials = tmp_path / "vials.csv"
+    vials.write_text("vial_name,stock_id\npolymer1_stock,POLYMER1-001\nold_vial,\n", encoding="utf-8")
+    no_column = tmp_path / "old_vials.csv"
+    no_column.write_text("vial_name,vial_volume\nSDS_stock,8\n", encoding="utf-8")
+    assert vial_liquid(vials, "polymer1_stock", "SDS", stocks) == "water"
+    assert vial_liquid(vials, "old_vial", "SDS", stocks) == "SDS"
+    assert vial_liquid(no_column, "SDS_stock", "SDS", stocks) == "SDS"
+    assert vial_liquid(tmp_path / "missing.csv", "x", "water", stocks) == "water"
