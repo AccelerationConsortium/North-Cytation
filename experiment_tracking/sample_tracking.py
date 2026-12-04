@@ -26,8 +26,8 @@ STOCKS_FILE = REPO_ROOT / "status" / "stocks.csv"
 TRANSFERS_FILE = REPO_ROOT / "status" / "transfers.csv"
 
 STOCK_COLUMNS = ["stock_id", "material", "concentration", "units", "solvent", "lot", "made_on", "notes"]
-# Optional last column: the liquids.yaml name a stock is pipetted as. Left out or blank, it is worked
-# out (stock_liquid): the material if it has its own liquid (SDS), else the solvent (water).
+# Optional last column: the liquids.yaml name a stock is pipetted as. Blank means none saved; it is
+# never guessed (a workflow that needs it and doesn't give liquid= stops, see stock_units.vial_liquid).
 LIQUID_COLUMN = "liquid"
 LIQUIDS_FILE = REPO_ROOT / "robot_state" / "liquids.yaml"
 TRANSFER_COLUMNS = ["time", "run_id", "source", "destination", "amount", "units", "method", "liquid"]
@@ -73,8 +73,8 @@ def next_stock_id(material, stocks):
 
 def add_stock(components, path=None, made_on=None):
     """Add one stock. ``components`` is a list of dicts with material, concentration, units,
-    and optionally solvent, lot, notes and liquid (a liquids.yaml name, only when the stock pipettes
-    unlike its material/solvent; see stock_liquid). Returns the new stock_id."""
+    and optionally solvent, lot, notes and liquid (the liquids.yaml name it is pipetted as).
+    Returns the new stock_id."""
     path = Path(path or STOCKS_FILE)
     if not components:
         raise ValueError("A stock needs at least one component")
@@ -128,25 +128,36 @@ def liquid_names(liquids_file=None):
 
 
 def stock_liquid(stock_id, path=None, liquids_file=None):
-    """The liquids.yaml name a stock is pipetted as, or None if it can't be told.
-
-    Its liquid column when set; else its material if that has its own liquid (SDS -> SDS); else its
-    solvent (polymer1 in water -> water). Names match ignoring case. Older stock files without the
-    column work the same way.
-    """
-    names = {n.lower(): n for n in liquid_names(liquids_file)}
+    """The liquids.yaml name saved on a stock (its liquid column), or None if none is saved.
+    Never guessed: a stock without a saved liquid has none. Older files without the column: None."""
     rows = [r for r in load_stocks(path) if r.get("stock_id") == stock_id]
-    if not rows:
-        return None
     own = next((str(r.get(LIQUID_COLUMN) or "").strip() for r in rows if str(r.get(LIQUID_COLUMN) or "").strip()), "")
-    if own:
-        return names.get(own.lower(), own)
-    for key in [rows[0].get("material")] + [r.get("solvent") for r in rows]:
-        hit = names.get(str(key or "").strip().lower())
-        if hit:
-            return hit
-    return None
+    if not own:
+        return None
+    names = {n.lower(): n for n in liquid_names(liquids_file)}
+    return names.get(own.lower(), own)
 
+
+def set_stock_liquid(stock_id, liquid, path=None):
+    """Save the liquid a stock is pipetted as (a liquids.yaml name; "" clears it). Adds the column
+    to an older file. Everything else about the stock stays as it was."""
+    path = Path(path or STOCKS_FILE)
+    liquid = str(liquid or "").strip()
+    names = {n.lower(): n for n in liquid_names()}
+    if liquid and liquid.lower() not in names:
+        raise ValueError(f"{liquid!r} is not a liquid in {LIQUIDS_FILE.name}")
+    liquid = names.get(liquid.lower(), liquid)
+    rows = load_stocks(path)
+    if not any(r["stock_id"] == stock_id for r in rows):
+        raise ValueError(f"No stock {stock_id}")
+    for row in rows:
+        if row["stock_id"] == stock_id:
+            row[LIQUID_COLUMN] = liquid
+    columns = _stock_header(path)
+    if LIQUID_COLUMN not in columns:
+        columns = columns + [LIQUID_COLUMN]
+    _rewrite_stocks(path, rows, columns)
+    return liquid
 
 def stock_choices(stocks):
     """[(stock_id, label)] in file order, one per stock, e.g. 'TTAB-001: TTAB 50 mM in water'."""

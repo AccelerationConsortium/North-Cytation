@@ -76,16 +76,25 @@ def stock_concentration(vial_file, vial, to, stocks_file=STOCKS_FILE, components
     return convert(row["concentration"], row["units"], to, row["material"], components_file)
 
 
-def vial_liquid(vial_file, vial, default=None, stocks_file=STOCKS_FILE):
-    """The liquids.yaml name to pipette `vial` as: its stock's liquid (sample_tracking.stock_liquid),
-    else `default` (the workflow's own liquid setting). Never raises for missing metadata, so a vial
-    with no stock_id, an older stocks file or an unknown stock keeps the workflow's old behaviour."""
-    try:
-        vials = pd.read_csv(vial_file).set_index("vial_name")
-        stock_id = vials.loc[vial].get("stock_id") if vial in vials.index else None
-        if stock_id is None or pd.isna(stock_id) or not str(stock_id).strip():
-            return default
-        from experiment_tracking.sample_tracking import stock_liquid
-        return stock_liquid(str(stock_id).strip(), stocks_file) or default
-    except (OSError, ValueError, KeyError, ImportError):
-        return default
+def vial_liquid(vial_file, vial, liquid=None, stocks_file=STOCKS_FILE):
+    """The liquids.yaml name to pipette `vial` as.
+
+    1. `liquid` given (the workflow's own setting): that, always. It is an override.
+    2. Otherwise the liquid saved on the vial's stock (its stock_id in the vial file).
+    3. Neither: ValueError, never a guess. Call it before pipetting starts, so a simulation shows it.
+    """
+    if liquid:
+        return liquid
+    vials = pd.read_csv(vial_file).set_index("vial_name")
+    if vial not in vials.index:
+        raise ValueError(f"No liquid for {vial}: it is not in {vial_file}, and the workflow gives no liquid")
+    stock_id = vials.loc[vial].get("stock_id")
+    if stock_id is None or pd.isna(stock_id) or not str(stock_id).strip():
+        raise ValueError(f"No liquid for {vial}: the workflow gives none and the vial has no stock_id "
+                         f"in {Path(vial_file).name}")
+    from experiment_tracking.sample_tracking import stock_liquid
+    saved = stock_liquid(str(stock_id).strip(), stocks_file)
+    if not saved:
+        raise ValueError(f"No liquid for {vial}: the workflow gives none and stock {stock_id} has no liquid "
+                         f"saved (set it in status/stocks.csv, or give the workflow a liquid)")
+    return saved
