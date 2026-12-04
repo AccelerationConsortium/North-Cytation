@@ -14,10 +14,15 @@ the run carries on.
 """
 
 import csv
+import functools
+import inspect
 import logging
 import math
 import os
+import tempfile
+import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -106,16 +111,69 @@ def _stock_header(path):
     return list(STOCK_COLUMNS)
 
 
+@contextmanager
+def _stocks_lock(path, wait_s=30.0, stale_s=120.0):
+    """One writer at a time for the stocks file, across processes (the GUI, the lab agent's parallel
+    tool calls): read-change-write happens inside this, so no change is lost. A lock left by a crashed
+    writer is taken over after stale_s."""
+    lock = Path(path).with_name(Path(path).name + ".lock")
+    start = time.monotonic()
+    while True:
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock.stat().st_mtime > stale_s:
+                    lock.unlink(missing_ok=True)
+                    continue
+            except FileNotFoundError:
+                continue
+            if time.monotonic() - start > wait_s:
+                raise TimeoutError(f"{Path(path).name} is busy (another save is still going); try again")
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        lock.unlink(missing_ok=True)
+
+
+def _locked_stocks(func):
+    """Run a stocks-file change under _stocks_lock (path: the call's ``path`` argument, else STOCKS_FILE)."""
+    signature = inspect.signature(func)
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        path = signature.bind(*args, **kwargs).arguments.get("path") or STOCKS_FILE
+        with _stocks_lock(path):
+            return func(*args, **kwargs)
+    return wrapper
+
+
+add_stock = _locked_stocks(add_stock)
+
+
 def _rewrite_stocks(path, rows, columns):
     path = Path(path)
-    temporary = path.with_name(path.name + ".tmp")
-    with open(temporary, "w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore", restval="")
-        writer.writeheader()
-        writer.writerows(rows)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temporary, path)
+    handle_fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(handle_fd, "w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore", restval="")
+            writer.writeheader()
+            writer.writerows(rows)
+            handle.flush()
+            os.fsync(handle.fileno())
+        for attempt in range(40):  # Windows: a reader holding the file open briefly blocks the swap
+            try:
+                os.replace(temporary, path)
+                return
+            except PermissionError:
+                if attempt == 39:
+                    raise
+                time.sleep(0.05)
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
 
 
 def liquid_names(liquids_file=None):
@@ -138,6 +196,7 @@ def stock_liquid(stock_id, path=None, liquids_file=None):
     return names.get(own.lower(), own)
 
 
+@_locked_stocks
 def set_stock_liquid(stock_id, liquid, path=None):
     """Save the liquid a stock is pipetted as (a liquids.yaml name; "" clears it). Adds the column
     to an older file. Everything else about the stock stays as it was."""
@@ -175,6 +234,7 @@ def stock_choices(stocks):
     return choices
 
 
+@_locked_stocks
 def update_stock_notes(stock_id, notes, path=None):
     """Change only the notes of one stock (all its component rows). Everything else is history."""
     path = Path(path or STOCKS_FILE)
