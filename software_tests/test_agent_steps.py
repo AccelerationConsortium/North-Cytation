@@ -33,8 +33,10 @@ def test_bad_steps_are_refused_before_anything_moves(steps, message):
         agent_steps.check_steps(steps, VIALS)
 
 
-def test_steps_run_in_the_scheduler_simulation(tmp_path):
+def test_steps_run_in_the_scheduler_simulation(tmp_path, monkeypatch):
+    from experiment_tracking import experiment_run_logger
     from scheduler import simulation_runner, simulation_state as state
+    monkeypatch.setattr(experiment_run_logger, "_MODULE_DIR", str(tmp_path))  # keep test runs out of the tracker
     header = ("vial_index,vial_name,location,location_index,vial_volume,capped,cap_type,vial_type,"
               "home_location,home_location_index,notes,container_id,stock_id\n")
     vial_file = tmp_path / "vials.csv"
