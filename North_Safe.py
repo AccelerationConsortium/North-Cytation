@@ -4479,13 +4479,14 @@ class North_Robot(North_Base):
         return self._add_liquid_to_vial(vial_name, volume_mL, reservoir=reservoir, source_vial=source_vial,
                                         liquid=liquid, measure_weight=measure_weight)
 
-    def create_substock(self, dest_vial_name, components, vortex_time=10, measure_weight=False):
+    def create_substock(self, dest_vial_name, components, vortex_time=10, measure_weight=False,
+                        vortex_sources=False):
         """
         Flow: prepare a substock by adding several components to one vial, then vortex it.
         Ends with no tip held and the vials home.
 
-        Every source vial that can be moved (capped 8 mL) is vortexed once before it is drawn
-        from, since a stock may have settled; the substock is always vortexed at the end.
+        The substock is always vortexed at the end. With vortex_sources, every source vial
+        that can be moved (capped 8 mL) is also vortexed once before it is drawn from.
         Reservoir additions run first, then pipetted additions in the order given.
         Each addition returns the vial home; keeping the vial on the clamp to weigh every
         addition is a possible future improvement. Sources are specified for now; choosing
@@ -4495,9 +4496,11 @@ class North_Robot(North_Base):
             dest_vial_name (str): Vial to prepare the substock in
             components (list of dict): Each has 'volume_mL' and either 'reservoir' (int) or
                 'source_vial' (str), plus an optional 'liquid'
-            vortex_time (float): Seconds to vortex each source vial and the finished substock
-                (default 10; must be within vortex_limits)
+            vortex_time (float): Seconds to vortex the finished substock (and each source vial
+                with vortex_sources); default 10, must be within vortex_limits
             measure_weight (bool): Weigh each addition (default False)
+            vortex_sources (bool): Vortex each movable source vial before drawing from it
+                (default False)
 
         Returns:
             float: Total volume added (mL)
@@ -4508,8 +4511,10 @@ class North_Robot(North_Base):
         self._check_vortex_inputs(vortex_time, 70)  # refuse a missing or bad time before any liquid moves
         ordered = ([c for c in components if c.get('reservoir') is not None]
                    + [c for c in components if c.get('reservoir') is None])
-        for source in dict.fromkeys(c['source_vial'] for c in ordered
-                                    if c.get('source_vial') is not None and c['volume_mL'] > 0):
+        sources = (dict.fromkeys(c['source_vial'] for c in ordered
+                                 if c.get('source_vial') is not None and c['volume_mL'] > 0)
+                   if vortex_sources else [])
+        for source in sources:
             if self.is_vial_movable(source):
                 self.vortex_vial(source, vortex_time)
             else:

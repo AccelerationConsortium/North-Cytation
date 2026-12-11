@@ -1,5 +1,11 @@
 # Changelog
 
+## [2026-12-11] - create_substock: Source Vortexing Optional
+
+- `create_substock` no longer vortexes its source vials unless asked: new `vortex_sources=False`.
+  The finished substock is still always vortexed (`vortex_time`, default 10 s). The dye CMC
+  workflow still vortexes its dye stocks and reused dye substocks itself before the first batch.
+
 ## [2026-12-03] - Agent Steps
 
 - New workflow `agent_steps`: runs a short list of unit operations and flows given as data

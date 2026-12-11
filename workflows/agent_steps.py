@@ -47,7 +47,7 @@ OPS = {
     "vortex_vial": (("vial_name", "vortex_time"), ("vortex_speed",), ("vial_name",)),
     "dispense_from_vial_into_vial": (("source_vial_name", "dest_vial_name", "volume"), ("liquid",),
                                      ("source_vial_name", "dest_vial_name")),
-    "create_substock": (("dest_vial_name", "components"), ("vortex_time",), ("dest_vial_name",)),
+    "create_substock": (("dest_vial_name", "components"), ("vortex_time", "vortex_sources"), ("dest_vial_name",)),
     "mix_vial": (("vial_name", "volume"), ("repeats", "liquid"), ("vial_name",)),
     "refill_vial": (("vial_name", "target_volume_mL"), ("reservoir", "source_vial", "liquid"), ("vial_name",)),
     "move_home": ((), (), ()),
