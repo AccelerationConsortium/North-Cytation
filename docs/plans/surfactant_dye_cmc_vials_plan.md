@@ -29,6 +29,9 @@ The difference between them is the evaporation effect.
 | Vial volume | 3 mL (8 draws of 200 uL = 1.6 mL, plus reserve) |
 | Dye | 10 uL of dye stock per vial (300 uM stock gives 1 uM in 3 mL); little ethanol to dry |
 | Well positions | random over the whole plate, so edge wells are not tied to one time point |
+| Well volume | 200 uL, one dose; the robot picks the large tip itself (the small tip can't hold 200 uL plus its air gap) |
+| Shaking | whole plate before every read (same plate, so all wells get it) |
+| Blanks | none: the 0 mM SDS vial is the baseline for the fit |
 
 Vials: 12 condition vials plus the stocks, water, ethanol and substocks used today.
 The 8 mL rack has 48 slots; about 34 are free.
@@ -48,7 +51,8 @@ The 8 mL rack has 48 slots; about 34 are free.
    as for substocks. `create_substock` is called twice per vial (dye, then SDS +
    water), because it always adds reservoir water first.
 5. **At each time point:** vortex each vial, draw 2 wells from it, then read
-   every well on the plate.
+   every well on the plate. Record each well's actual fill time and each read's
+   time, so ages are exact, not just the nominal time point.
 6. **Analysis:** fit a CMC per time point for the fresh wells, and per time point
    for each earlier draw left on the plate. Output: CMC (and signal) against time,
    fresh against on plate.
