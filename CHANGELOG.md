@@ -1,5 +1,13 @@
 # Changelog
 
+## [2026-12-11] - Dye CMC in Vials
+
+- New workflow `surfactant_dye_cmc_vials`: one vial per SDS level (dye first, dried open in a
+  clamp, then reservoir water + SDS); at each DRAW_TIMES_MIN, REPLICATE_WELLS wells from every
+  vial, then every well on the plate is read. Fits a CMC per draw and read: fresh wells against
+  wells left open on the plate. Simulation only so far. Plan: docs/plans/surfactant_dye_cmc_vials_plan.md.
+- New flow `leave_vial_open` (North_Safe): uncap a vial in a clamp, leave it open, recap, home.
+
 ## [2026-12-11] - create_substock: Source Vortexing Optional
 
 - `create_substock` no longer vortexes its source vials unless asked: new `vortex_sources=False`.

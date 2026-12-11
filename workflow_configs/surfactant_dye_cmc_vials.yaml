@@ -1,0 +1,48 @@
+# ============================================================================
+# Dye CMC in vials: one vial per condition, wells drawn at every draw time
+# ============================================================================
+# Each SDS level is made once, in its own vial (dye first, dried open in DRY_CLAMP,
+# then water + SDS). At every draw time, REPLICATE_WELLS wells are drawn from each
+# vial and every well on the plate is read: fresh wells (from the closed vial) against
+# wells left open on the plate since earlier draws.
+# Plan: docs/plans/surfactant_dye_cmc_vials_plan.md
+
+# ----------------------------------------------------------------------------
+# Usually changed
+# ----------------------------------------------------------------------------
+SURFACTANT: SDS                  # name in liquids.yaml
+SURFACTANT_STOCK_VIAL: SDS_stock # its concentration comes from status/stocks.csv
+SURFACTANT_REFILL_VIAL: SDS_refill
+SURFACTANT_CMC_MM: 8.6           # a guess, only used to start the fit (null: from the data)
+SURFACTANT_MM: [0.0, 2.0, 4.0, 6.0, 7.0, 7.5, 8.0, 8.5, 9.0, 10.0, 12.0, 16.0]   # one vial each
+CONDITION_VIALS: [cmc_vial_1, cmc_vial_2, cmc_vial_3, cmc_vial_4, cmc_vial_5, cmc_vial_6,
+                  cmc_vial_7, cmc_vial_8, cmc_vial_9, cmc_vial_10, cmc_vial_11, cmc_vial_12]
+DYES:
+- {dye: coumarin-6, stock_vial: coumarin6_stock}   # one dye
+DYE_UM: 1.0                      # final dye concentration in every vial
+DYE_DRY_MINUTES: 30.0            # each vial open this long; the vials dry one after another
+DRY_CLAMP: clamp_2               # clamp_2 needs clamp_2_cap taught first; clamp works today
+DRAW_TIMES_MIN: [0, 60, 120, 240]   # minutes after the last vial is made
+REPLICATE_WELLS: 2               # wells per vial at each draw time
+READS: [intensity, absorbance]   # at every read (measurements.yaml)
+
+INPUT_VIAL_STATUS_FILE: status/surfactant_dye_cmc_vials_layout.csv
+
+# ----------------------------------------------------------------------------
+# Rarely changed
+# ----------------------------------------------------------------------------
+WELLPLATE_TYPE: 96 WELL PLATE
+VIAL_VOLUME_UL: 3000.0           # water + SDS per vial (the dye ethanol evaporates first)
+DYE_VOLUME_UL: 10.0              # dye solution per vial (a dye substock is made if the stock is too strong)
+WELL_VOLUME_UL: 200.0            # per well (large tip)
+DYE_SOLVENT: ethanol
+DYE_SOLVENT_VIAL: ethanol
+SOLVENT_REFILL_VIAL: ethanol_refill
+WATER_VIAL: water
+SHAKE_SECONDS: 300               # whole plate, before every read
+VORTEX_SECONDS: 10               # each vial before it is drawn from
+RANDOMIZATION_SEED: 42
+VIAL_MIN_TRANSFER_UL: 100.0
+VIAL_MAX_TRANSFER_UL: 1500.0
+VIAL_RESERVE_ML: 0.5
+SIMULATE: true

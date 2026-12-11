@@ -4479,6 +4479,33 @@ class North_Robot(North_Base):
         return self._add_liquid_to_vial(vial_name, volume_mL, reservoir=reservoir, source_vial=source_vial,
                                         liquid=liquid, measure_weight=measure_weight)
 
+    def leave_vial_open(self, vial_name, minutes, clamp="clamp"):
+        """
+        Flow: uncap a vial in a clamp and leave it open for `minutes` (e.g. so a solvent can
+        evaporate), then recap it and return it home. Ends with the vial home and capped,
+        gripper empty.
+
+        The arm holds the cap the whole time, so only one vial can be open at a time.
+        It waits only on hardware (not in simulation). Refuses, before anything moves, a
+        negative time or a clamp it could not recap in (no cap_position_in_Locator).
+
+        Args:
+            vial_name (str): Vial to open (a capped 8 mL vial)
+            minutes (float): How long to leave it open
+            clamp (str): 'clamp' (main) or 'clamp_2'
+        """
+        if minutes is None or minutes < 0:
+            raise ValueError(f"leave_vial_open: minutes must be >= 0, got {minutes}")
+        self._clamp_pose(clamp, 'vial_positions_in_Locator')
+        self._clamp_pose(clamp, 'cap_position_in_Locator')  # don't open a vial we can't close
+        self.move_vial_to_location(vial_name, clamp, 0)
+        self.uncap_clamp_vial(clamp=clamp)
+        self.logger.info(f"{vial_name} open in {clamp} for {minutes:g} min")
+        if not self.simulate:
+            time.sleep(minutes * 60)
+        self.recap_clamp_vial()
+        self.return_vial_home(vial_name)
+
     def create_substock(self, dest_vial_name, components, vortex_time=10, measure_weight=False,
                         vortex_sources=False):
         """

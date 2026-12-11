@@ -1,6 +1,6 @@
 # Dye CMC in vials: plan
 
-Draft, 2026-12-10. A new workflow, `workflows/surfactant_dye_cmc_vials.py`, next to
+Built 2026-12-11 (simulation only; not run on hardware). The workflow, `workflows/surfactant_dye_cmc_vials.py`, next to
 `surfactant_dye_cmc.py` (which stays as it is). It reuses that file's functions for
 reads, refills, substock reuse and CMC fitting.
 
@@ -27,7 +27,7 @@ The difference between them is the evaporation effect.
 | Wells | 12 x 2 x 4 = 96 (the full plate) |
 | Reads | t = 0: 24 wells; 1 h: 48; 2 h: 72; 4 h: 96 |
 | Vial volume | 3 mL (8 draws of 200 uL = 1.6 mL, plus reserve) |
-| Dye | 10 uL of dye stock per vial (300 uM stock gives 1 uM in 3 mL); little ethanol to dry |
+| Dye | 10 uL of dye solution per vial; the planner makes a 300 uM dye substock when the stock is stronger (COUMARIN6-004 is 918 uM) |
 | Well positions | random over the whole plate, so edge wells are not tied to one time point |
 | Well volume | 200 uL, one dose; the robot picks the large tip itself (the small tip can't hold 200 uL plus its air gap) |
 | Shaking | whole plate before every read (same plate, so all wells get it) |
@@ -65,3 +65,19 @@ The 8 mL rack has 48 slots; about 34 are free.
 - Wait between vortexing the vial and t = 0, for the dye to redissolve from the glass?
   Default: none.
 - Adaptive: not in the first run. A second round would mean a new set of vials.
+
+## As built (2026-12-11)
+
+- Files: `workflows/surfactant_dye_cmc_vials.py`, `workflow_configs/surfactant_dye_cmc_vials.yaml`,
+  `status/surfactant_dye_cmc_vials_layout.csv` (condition vials `cmc_vial_1`-`12` in rack 18-29),
+  `software_tests/test_surfactant_dye_cmc_vials.py`.
+- New flow `leave_vial_open(vial, minutes, clamp)` in North_Safe: to the clamp, uncap, wait
+  (hardware only), recap, home. The arm holds the cap the whole time.
+- DRY_CLAMP = clamp_2 is refused before anything moves until `clamp_2_cap` is taught; the
+  full run simulates with DRY_CLAMP = clamp.
+- The cap is held about 5 mm above the open vial while it dries; check on hardware that this
+  doesn't slow the evaporation much.
+- Outputs: results.csv (every read; draw, read, kind fresh/on plate, filled_at, sample_age_h,
+  time_on_plate_h), vial_times.csv, cmc_fits.csv (one fit per draw and read), cmc_vs_age.png.
+- Rough duration with the defaults: 12 x 30 min drying + vial making + 4 h of draws, so
+  about 11-12 h.
