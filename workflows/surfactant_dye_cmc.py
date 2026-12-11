@@ -21,7 +21,8 @@ Steps:
    component of every well and the fewest substocks needed. Water wells all get
    DYE_VOLUME_UL of dye solution, so the solvent fraction is the same everywhere.
 3. Make the batch's new substocks (create_substock: reservoir water first, then
-   the pipetted parent; vortex).
+   the pipetted parent; vortex). Before the first batch, each dye stock and each
+   reused dye substock is vortexed once (they may have settled since they were made).
 4. Dispense the batch (one dispense_from_vials_into_wellplate call per component,
    in DISPENSE_ORDER), then read it on its schedule (fluorescence + absorbance).
 
@@ -146,7 +147,7 @@ DISPENSE_ORDER = ["dye", "water", "surfactant", "solvent"]
 DISPENSE_PAUSES = [{"batch": 2, "after": "dye", "minutes": 60}]
 RANDOMIZED_ORDER = True
 RANDOMIZATION_SEED = 42
-VORTEX_SECONDS = 5
+VORTEX_SECONDS = 10
 
 _CONFIG_KEYS = [
     "SIMULATE", "INPUT_VIAL_STATUS_FILE", "WELLPLATE_TYPE",
@@ -1342,6 +1343,19 @@ def ensure_volume(lash_e, c, vial, need_ml, table):
                               f"{need_ml:.3f} mL of {after:.3f} mL, below its {below:g} mL refill level")
 
 
+def dye_vials_to_vortex(c, reused):
+    """Dye stocks and reused dye substocks: vortexed once before the first batch, since
+    they may have settled (new substocks are vortexed when made or topped up)."""
+    return ([d["stock_vial"] for d in dye_entries(c)]
+            + [s["name"] for s in reused or [] if s["component"] != "surfactant"])
+
+
+def vortex_dye_vials(lash_e, c, reused):
+    for vial in dye_vials_to_vortex(c, reused):
+        lash_e.logger.info(f"Vortexing {vial} ({_fixed(c, 'VORTEX_SECONDS')} s)")
+        lash_e.nr_robot.vortex_vial(vial, _fixed(c, "VORTEX_SECONDS"))
+
+
 def make_substocks(lash_e, c, recipes, table):
     for r in recipes.itertuples():
         _add_to_substock(lash_e, c, r, r.parent_ml, r.diluent_ml, table, "Making")
@@ -1748,6 +1762,7 @@ def execute(config=None, show_gui=True):
         made = [reused_frame] if not reused_frame.empty else []
         from scheduler.simulation_state import can_save
         save_record = can_save(lash_e.nr_robot, lash_e.nr_robot.VIAL_FILE)
+        vortex_dye_vials(lash_e, c, reused)
         lash_e.grab_new_wellplate()
         for batch in range(1, len(c["BATCH_SCHEDULES_MIN"]) + 1):
             so_far = pd.concat(results, ignore_index=True) if results else None

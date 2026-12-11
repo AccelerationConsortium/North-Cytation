@@ -180,3 +180,10 @@ def test_cover_range_leaves_no_gaps():
     _cover_range(0.0005, 48.75, "surfactant", sources, 195.0, rules)
     for level in np.geomspace(0.0005, 48.75, 3000):
         assert _variable_source(level, "surfactant", sources, 195.0, rules) is not None
+
+
+def test_dye_stocks_and_reused_dye_substocks_are_vortexed_first():
+    reused = [{"name": "SDS_sub_1", "component": "surfactant"}, {"name": "nilered_sub_1", "component": "dye"}]
+    vials = w.dye_vials_to_vortex(config(), reused)
+    assert set(vials) == {"pyrene_stock", "coumarin6_stock", "nilered_stock", "nilered_sub_1"}
+    assert w.VORTEX_SECONDS == 10

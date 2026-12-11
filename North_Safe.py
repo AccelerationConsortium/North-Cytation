@@ -4479,11 +4479,13 @@ class North_Robot(North_Base):
         return self._add_liquid_to_vial(vial_name, volume_mL, reservoir=reservoir, source_vial=source_vial,
                                         liquid=liquid, measure_weight=measure_weight)
 
-    def create_substock(self, dest_vial_name, components, vortex_time=None, measure_weight=False):
+    def create_substock(self, dest_vial_name, components, vortex_time=10, measure_weight=False):
         """
-        Flow: prepare a substock by adding several components to one vial, then optionally vortex.
+        Flow: prepare a substock by adding several components to one vial, then vortex it.
         Ends with no tip held and the vials home.
 
+        Every source vial that can be moved (capped 8 mL) is vortexed once before it is drawn
+        from, since a stock may have settled; the substock is always vortexed at the end.
         Reservoir additions run first, then pipetted additions in the order given.
         Each addition returns the vial home; keeping the vial on the clamp to weigh every
         addition is a possible future improvement. Sources are specified for now; choosing
@@ -4493,7 +4495,8 @@ class North_Robot(North_Base):
             dest_vial_name (str): Vial to prepare the substock in
             components (list of dict): Each has 'volume_mL' and either 'reservoir' (int) or
                 'source_vial' (str), plus an optional 'liquid'
-            vortex_time (float, optional): Vortex for this many seconds after the last addition
+            vortex_time (float): Seconds to vortex each source vial and the finished substock
+                (default 10; must be within vortex_limits)
             measure_weight (bool): Weigh each addition (default False)
 
         Returns:
@@ -4502,8 +4505,15 @@ class North_Robot(North_Base):
         for component in components:
             if (component.get('reservoir') is None) == (component.get('source_vial') is None):
                 raise ValueError(f"Each component needs exactly one of 'reservoir' or 'source_vial': {component}")
+        self._check_vortex_inputs(vortex_time, 70)  # refuse a missing or bad time before any liquid moves
         ordered = ([c for c in components if c.get('reservoir') is not None]
                    + [c for c in components if c.get('reservoir') is None])
+        for source in dict.fromkeys(c['source_vial'] for c in ordered
+                                    if c.get('source_vial') is not None and c['volume_mL'] > 0):
+            if self.is_vial_movable(source):
+                self.vortex_vial(source, vortex_time)
+            else:
+                self.logger.info(f"create_substock: {source} cannot be moved, so it is not vortexed before use")
         total_mL = 0.0
         for component in ordered:
             if component['volume_mL'] <= 0:
@@ -4513,8 +4523,7 @@ class North_Robot(North_Base):
                                                  source_vial=component.get('source_vial'),
                                                  liquid=component.get('liquid'),
                                                  measure_weight=measure_weight)
-        if vortex_time:
-            self.vortex_vial(dest_vial_name, vortex_time)
+        self.vortex_vial(dest_vial_name, vortex_time)
         return total_mL
         
     #This is just to formalize the process of error checking so its more extensible

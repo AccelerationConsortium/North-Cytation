@@ -106,7 +106,16 @@ def test_create_substock_runs_reservoir_first_then_pipetting_then_vortex(robot):
     assert total == pytest.approx(5.0)
     robot.dispense_into_vial_from_reservoir.assert_called_once()
     assert robot.dispense_from_vial_into_vial.call_args[0] == ('stock', 'dest', 0.5)
-    robot.vortex_vial.assert_called_once_with('dest', 5)
+    assert robot.vortex_vial.call_args_list == [call('stock', 5), call('dest', 5)]  # source first, then the substock
+
+
+def test_create_substock_always_vortexes_and_skips_sources_it_cannot_move(robot):
+    robot.vortex_vial = MagicMock()
+    robot.is_vial_movable = MagicMock(return_value=False)
+    robot.create_substock('dest', [{'source_vial': 'stock', 'volume_mL': 0.5}])
+    robot.vortex_vial.assert_called_once_with('dest', 10)
+    with pytest.raises(ValueError):
+        robot.create_substock('dest', [{'reservoir': 1, 'volume_mL': 1.0}], vortex_time=None)
 
 
 def test_create_substock_rejects_ambiguous_component(robot):
